@@ -259,6 +259,11 @@ STRINGS = {
     "top_period_day": "24 heures",
     "top_period_week": "semaine",
     "top_period_all": "tous les temps",
+    "cmd_new": "Nouveautés",
+    "menu_new_releases": "🆕 Nouveautés",
+    "new_releases_header": "🆕 Nouveautés ({days} derniers jours) des artistes suivis et des artistes les plus écoutés de la semaine :",
+    "new_releases_loading": "⏳ Collecte des nouveautés… réessayez /new dans une minute.",
+    "new_releases_empty": "Aucune nouveauté ces {days} derniers jours chez les artistes suivis ou populaires. Suivez des artistes avec /follow pour les voir ici.",
 
     # --- lyrics / artwork ---
     "lyrics_not_found": "Paroles introuvables pour ce titre.",

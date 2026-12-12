@@ -22,6 +22,7 @@ PUBLIC_COMMANDS = (
     ("liked", "cmd_liked"),
     ("playlists", "cmd_playlists"),
     ("top", "cmd_top"),
+    ("new", "cmd_new"),
     ("discover", "cmd_discover"),
     ("quality", "cmd_quality"),
     ("mix", "cmd_mix"),

@@ -234,6 +234,11 @@ STRINGS = {
     "top_period_day": "24 hours",
     "top_period_week": "week",
     "top_period_all": "all time",
+    "cmd_new": "New releases",
+    "menu_new_releases": "🆕 New releases",
+    "new_releases_header": "🆕 New releases (last {days} days) from artists people follow and this week's top artists:",
+    "new_releases_loading": "⏳ Collecting new releases… try /new again in a minute.",
+    "new_releases_empty": "No new releases in the last {days} days from followed or top artists. Follow artists with /follow to see theirs here.",
 
     # --- lyrics / artwork ---
     "lyrics_not_found": "No lyrics found for this track.",

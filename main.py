@@ -102,6 +102,7 @@ import error_report
 import support_chat
 import admin_wizard
 import changelog
+import new_releases
 import social_proof
 import charts
 import user_playlists
@@ -739,6 +740,9 @@ def _start_menu_keyboard(user_id=None):
                 InlineKeyboardButton(msg.t("menu_discover"), callback_data="menu:discover"),
             ],
             [
+                InlineKeyboardButton(msg.t("menu_new_releases"), callback_data="menu:new"),
+            ],
+            [
                 InlineKeyboardButton(msg.t("menu_following"), callback_data="menu:following"),
                 InlineKeyboardButton(msg.t("menu_invite"), callback_data="menu:invite"),
             ],
@@ -1100,6 +1104,28 @@ async def mix_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await _touch_user(update)
     text, keyboard = _mix_status(update.effective_user.id)
     await update.effective_message.reply_text(text, reply_markup=keyboard)
+
+
+async def new_releases_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await ensure_access(update, context):
+        return
+    await _touch_user(update)
+    _maybe_refresh_new_releases(context)
+    text, markup = new_releases.feed_view(user_manager.database, _back_row)
+    await update.effective_message.reply_text(text, reply_markup=markup)
+
+
+def _maybe_refresh_new_releases(context):
+    """Start a background refresh when the feed is stale (never blocks /new)."""
+    if new_releases.is_stale() and not new_releases._state["running"]:
+        context.application.create_task(new_releases.refresh(user_manager.database))
+
+
+async def _new_releases_job(context: ContextTypes.DEFAULT_TYPE):
+    try:
+        await new_releases.refresh(user_manager.database)
+    except Exception:
+        logger.exception("New releases refresh failed")
 
 
 async def _weekly_mix_job(context: ContextTypes.DEFAULT_TYPE):
@@ -2638,6 +2664,8 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         elif action == "discover":
             context.args = []
             await discover_command(update, context)
+        elif action == "new":
+            await new_releases_command(update, context)
         elif action == "premium":
             snap = entitlements.status_snapshot(user_manager.database, user.id)
             kb = payments.premium_keyboard()
@@ -4161,6 +4189,7 @@ async def _on_startup(application):
         application.job_queue.run_repeating(_cookie_health_job, interval=3600, first=120)
         application.job_queue.run_repeating(_release_check_job, interval=6 * 3600, first=300)
         application.job_queue.run_repeating(_weekly_mix_job, interval=3600, first=600)
+        application.job_queue.run_repeating(_new_releases_job, interval=24 * 3600, first=1200)
         application.job_queue.run_repeating(_reconcile_payments_job, interval=3600, first=30)
     else:
         logger.warning(
@@ -5047,6 +5076,7 @@ def main():
     application.add_handler(CommandHandler("premium", premium_command))
     application.add_handler(CommandHandler("gift", gift_command))
     application.add_handler(CommandHandler("mix", mix_command))
+    application.add_handler(CommandHandler("new", new_releases_command))
     application.add_handler(CommandHandler("terms", terms_command))
     application.add_handler(CommandHandler("paysupport", paysupport_command))
     application.add_handler(CommandHandler("payments", payments_command))

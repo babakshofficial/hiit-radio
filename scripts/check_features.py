@@ -780,6 +780,78 @@ def check_paysupport_needs_no_channel_and_reaches_admin():
         bot_main.error_report.submit_and_notify = real_submit
 
 
+def check_new_releases_feed():
+    import new_releases
+    db = fresh_db()
+    now = time.time()
+    today = time.strftime("%Y-%m-%d", time.gmtime(now))
+    old = time.strftime("%Y-%m-%d", time.gmtime(now - 40 * 86400))
+    db.follow_artist(USER, "Followed One", "111")
+    for _ in range(3):
+        db.log_download("9", "Hit", "Chart Star & Guest", "youtube", None, None, None, False)
+    db.log_download("9", "X", "Nobody Known", "youtube", None, None, None, False)
+
+    searches = []
+
+    async def fake_deezer(path, **params):
+        searches.append(params.get("q"))
+        if params.get("q") == "Chart Star":
+            return {"data": [{"id": 222, "name": "chart star"}]}
+        return {"data": [{"id": 999, "name": "Somebody Else"}]}
+
+    albums = {
+        "111": [
+            {"id": 1, "title": "Fresh", "release_date": today, "record_type": "single",
+             "link": "https://www.deezer.com/album/1"},
+            {"id": 2, "title": "Old", "release_date": old, "record_type": "album"},
+        ],
+        "222": [{"id": 3, "title": "Star EP", "release_date": today, "record_type": "ep"}],
+    }
+
+    async def fake_albums(artist_id, limit=5):
+        return albums.get(str(artist_id), [])
+
+    real = (new_releases._deezer, new_releases.catalog.fetch_artist_latest_albums, new_releases._CALL_GAP)
+    new_releases._deezer = fake_deezer
+    new_releases.catalog.fetch_artist_latest_albums = fake_albums
+    new_releases._CALL_GAP = 0
+    new_releases._artist_ids.clear()
+    new_releases._state.update(last_refresh=None, running=False)
+    try:
+        assert new_releases.is_stale()
+        assert asyncio.run(new_releases.refresh(db, now=now)) == 2
+    finally:
+        new_releases._deezer, new_releases.catalog.fetch_artist_latest_albums, new_releases._CALL_GAP = real
+    assert "Chart Star" in searches, "chart artists are looked up by their primary name"
+    assert not new_releases.is_stale()
+
+    text, markup = new_releases.feed_view(db, lambda: [])
+    assert "Fresh — Followed One" in text and "Star EP — Chart Star" in text
+    assert "Old" not in text and "Nobody" not in text, "old albums and unmatched artists stay out"
+    links = [b.callback_data for b in buttons(markup)]
+    assert "newrel:https://www.deezer.com/album/1" in links
+    assert "newrel:https://www.deezer.com/album/3" in links, "missing link falls back to the album URL"
+
+    assert new_releases.primary_artist("A feat. B") == "A"
+    assert new_releases.primary_artist("Memories (feat. Kid Cudi)") == "Memories"
+    assert new_releases.primary_artist("David Guetta & Bebe Rexha") == "David Guetta"
+
+
+def check_new_command_refreshes_in_background_when_stale():
+    import new_releases
+    new_releases._state.update(last_refresh=None, running=False)
+    message = FakeMessage(text="/new")
+    update = SimpleNamespace(
+        message=message, effective_message=message, effective_user=_user(),
+        effective_chat=SimpleNamespace(id=int(USER)),
+    )
+    context = _context()
+    asyncio.run(bot_main.new_releases_command(update, context))
+    assert len(context.tasks) == 1, "a stale feed starts one background refresh"
+    context.tasks[0].close()
+    assert message.replies, "the command answers right away"
+
+
 def check_track_social_proof_caption():
     import social_proof
     from cache_manager import content_key
@@ -1117,7 +1189,7 @@ def check_new_commands_and_handlers_are_listed():
     import bot_commands
     public = dict(bot_commands.PUBLIC_COMMANDS)
     admin = dict(bot_commands.ADMIN_COMMANDS)
-    for name in ("mix", "gift", "terms", "paysupport", "playlists"):
+    for name in ("mix", "gift", "terms", "paysupport", "playlists", "new"):
         assert name in public and name not in admin
     for name in ("refund", "payments"):
         assert name in admin and name not in public

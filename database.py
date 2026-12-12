@@ -138,6 +138,20 @@ CREATE TABLE IF NOT EXISTS favorites (
 CREATE INDEX IF NOT EXISTS idx_favorites_user_time
     ON favorites(user_id, created_at DESC);
 
+CREATE TABLE IF NOT EXISTS release_feed (
+    album_id TEXT PRIMARY KEY,
+    artist_id TEXT NOT NULL,
+    artist_name TEXT NOT NULL,
+    title TEXT NOT NULL,
+    release_date TEXT NOT NULL,
+    record_type TEXT,
+    link TEXT NOT NULL,
+    refreshed_at REAL NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_release_feed_date
+    ON release_feed(release_date DESC);
+
 CREATE INDEX IF NOT EXISTS idx_favorites_key
     ON favorites(content_key);
 
@@ -2369,6 +2383,48 @@ class Database:
                 "SELECT DISTINCT deezer_artist_id FROM followed_artists",
             ).fetchall()
             return [r["deezer_artist_id"] for r in rows]
+
+    def list_followed_artists_distinct(self):
+        """(deezer_artist_id, artist_name) for every artist anyone follows."""
+        with self._conn() as conn:
+            rows = conn.execute(
+                """SELECT deezer_artist_id, MAX(artist_name) AS artist_name
+                   FROM followed_artists GROUP BY deezer_artist_id""",
+            ).fetchall()
+            return [(r["deezer_artist_id"], r["artist_name"]) for r in rows]
+
+    def upsert_release_feed(self, rows):
+        now = time.time()
+        with self._conn() as conn:
+            conn.executemany(
+                """INSERT INTO release_feed
+                   (album_id, artist_id, artist_name, title, release_date,
+                    record_type, link, refreshed_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(album_id) DO UPDATE SET
+                     artist_name=excluded.artist_name, title=excluded.title,
+                     release_date=excluded.release_date,
+                     record_type=excluded.record_type, link=excluded.link,
+                     refreshed_at=excluded.refreshed_at""",
+                [
+                    (r["album_id"], r["artist_id"], r["artist_name"], r["title"],
+                     r["release_date"], r.get("record_type"), r["link"], now)
+                    for r in rows
+                ],
+            )
+
+    def prune_release_feed(self, oldest_date):
+        with self._conn() as conn:
+            conn.execute("DELETE FROM release_feed WHERE release_date < ?", (oldest_date,))
+
+    def list_release_feed(self, oldest_date, limit=15):
+        with self._conn() as conn:
+            rows = conn.execute(
+                """SELECT * FROM release_feed WHERE release_date >= ?
+                   ORDER BY release_date DESC, refreshed_at DESC LIMIT ?""",
+                (oldest_date, limit),
+            ).fetchall()
+            return [dict(r) for r in rows]
 
     def set_artist_alerts_muted(self, user_id, deezer_artist_id, muted):
         """Mute or unmute new-release alerts for one followed artist."""
