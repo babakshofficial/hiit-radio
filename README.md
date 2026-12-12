@@ -17,6 +17,7 @@ The user interface is in **Persian (Farsi)**. Admin tooling and this documentati
 - Inline mode — search from any chat (`@YourBot song name`)
 - Download history — `/history` with one-tap re-download buttons
 - Favorites — ❤️ button after download; browse with `/liked`
+- Social proof — each delivered track's caption shows how many users favorited it and how often it was downloaded (`❤️ 12 · ⬇️ 1.3k`), once there is something to show
 - Playlists — `/playlists` to create named playlists; ➕ Playlist button under each track; reorder, rename, download all, and share a public link (`t.me/<bot>?start=pl_<token>`) that others can follow. Also in the web app (`/playlists`): create, rename, reorder, remove, public/private, copy share link, follow, per-track download. Limits: free 5 playlists × 50 tracks, premium 50 × 200 (`PLAYLIST_FREE_MAX`, `PLAYLIST_FREE_MAX_TRACKS`, `PLAYLIST_PREMIUM_MAX`, `PLAYLIST_PREMIUM_MAX_TRACKS`)
 - Charts — `/top` (`day` / `week` / `all`, songs or artists) from bot download stats, with movement vs. the previous period (▲▼, 🆕 new, 🔁 re-entry) and, on the weekly chart, peak position and weeks on chart; tap an artist to open their page
 - Recommendations — “More by artist”, “Similar songs”, and lyrics after each track
