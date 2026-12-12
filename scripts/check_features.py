@@ -1257,6 +1257,34 @@ def check_mute_toggles_from_following_and_alert():
     assert message.replies[0].text == bot_main.msg.not_following()
 
 
+def check_source_tags_never_swap_title_and_artist():
+    from downloader import _parse_source_track_name as parse
+    video = {"title": "David Guetta - Memories (feat. Kid Cudi)", "uploader": "Party Mix"}
+    # The artist we were looking for decides which side is the artist.
+    for expected in ("David Guetta", "David Guetta & Kid Cudi"):
+        assert parse(video, expected_artist=expected) == ("Memories (feat. Kid Cudi)", "David Guetta")
+    assert parse({"title": "Memories - David Guetta", "uploader": "x"}, "David Guetta") == \
+        ("Memories", "David Guetta")
+    assert parse({"title": "Xavier - Xa", "uploader": "x"}, "Xa") == ("Xavier", "Xa"), \
+        "whole words only"
+    # Uploader still wins, and with nothing to go on the old default holds.
+    assert parse({"title": "David Guetta - Memories", "uploader": "David Guetta"}, "") == \
+        ("Memories", "David Guetta")
+    assert parse({"title": "Song Name - Some Singer", "uploader": "Random"}, "") == \
+        ("Song Name", "Some Singer")
+
+    # Deezer tracks keep their catalog title/artist (the bug behind swapped rows).
+    dl = MusicDownloader.__new__(MusicDownloader)
+    for url in ("https://www.deezer.com/track/4462523432", "https://deezer.page.link/abc"):
+        meta = SimpleNamespace(title="Memories (feat. Kid Cudi)", artist="David Guetta", url=url)
+        dl._enrich_metadata_from_source(meta, {"title": "Random Upload - Wrong Name", "uploader": "x"})
+        assert (meta.title, meta.artist) == ("Memories (feat. Kid Cudi)", "David Guetta"), url
+    # Plain searches are still upgraded from the source, oriented correctly.
+    meta = SimpleNamespace(title="memories", artist="David Guetta", url=None)
+    dl._enrich_metadata_from_source(meta, video)
+    assert (meta.title, meta.artist) == ("Memories (feat. Kid Cudi)", "David Guetta"), vars(meta)
+
+
 def check_new_commands_and_handlers_are_listed():
     import bot_commands
     public = dict(bot_commands.PUBLIC_COMMANDS)

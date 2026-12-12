@@ -622,11 +622,24 @@ def _strip_track_noise(title):
     return cleaned.strip()
 
 
-def _parse_source_track_name(video):
+def _side_has(name, side):
+    """True when the (primary) artist ``name`` appears in one side of 'A - B'."""
+    head = re.split(
+        r"\s*(?:&|,|/|\bfeat\.?|\bft\.?|\bx\b|\band\b|\bwith\b)\s*",
+        (name or "").lower(), maxsplit=1,
+    )[0]
+    primary = re.sub(r"[^\w]+", " ", head).strip()
+    got = " " + re.sub(r"[^\w]+", " ", side.lower()).strip() + " "
+    return bool(primary) and f" {primary} " in got
+
+
+def _parse_source_track_name(video, expected_artist=""):
     """Parse YouTube/SoundCloud result into clean (title, artist).
 
     Prefer ``Title - Artist`` / ``Artist - Title`` in the video title, fall back
-    to cleaned title + uploader/channel.
+    to cleaned title + uploader/channel. Which side is the artist is decided by
+    the uploader name, then by ``expected_artist`` (what we were looking for),
+    and only then by the ``Title - Artist`` default.
     """
     raw = (video.get("title") or "").strip()
     uploader = (video.get("uploader") or video.get("channel") or "").strip()
@@ -645,6 +658,10 @@ def _parse_source_track_name(video):
                     title, artist = left, right
                 elif up_l and up_l in left.lower():
                     title, artist = right, left
+                elif _side_has(expected_artist, left) and not _side_has(expected_artist, right):
+                    title, artist = right, left
+                elif _side_has(expected_artist, right) and not _side_has(expected_artist, left):
+                    title, artist = left, right
                 else:
                     # Default chat/YouTube pattern: Title - Artist
                     title, artist = left, right
@@ -2334,11 +2351,16 @@ class MusicDownloader:
         """
         if not video:
             return
-        src_title, src_artist = _parse_source_track_name(video)
+        src_title, src_artist = _parse_source_track_name(
+            video, expected_artist=metadata.artist or "",
+        )
         catalog_url = metadata.url or ""
         had_catalog = bool(getattr(metadata, "url", None)) and any(
             host in catalog_url
-            for host in ("spotify.com", "music.apple.com", "shazam.com", "shz.am")
+            for host in (
+                "spotify.com", "music.apple.com", "shazam.com", "shz.am",
+                "deezer.com", "deezer.page.link",
+            )
         )
 
         if not had_catalog:
