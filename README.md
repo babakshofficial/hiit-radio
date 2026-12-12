@@ -17,6 +17,7 @@ The user interface is in **Persian (Farsi)**. Admin tooling and this documentati
 - Inline mode — search from any chat (`@YourBot song name`)
 - Download history — `/history` with one-tap re-download buttons
 - Favorites — ❤️ button after download; browse with `/liked`
+- Playlists — `/playlists` to create named playlists; ➕ Playlist button under each track; reorder, rename, download all, and share a public link (`t.me/<bot>?start=pl_<token>`) that others can follow. Limits: free 5 playlists × 50 tracks, premium 50 × 200 (`PLAYLIST_FREE_MAX`, `PLAYLIST_FREE_MAX_TRACKS`, `PLAYLIST_PREMIUM_MAX`, `PLAYLIST_PREMIUM_MAX_TRACKS`)
 - Charts — `/top` (`day` / `week` / `all`) from bot download stats
 - Recommendations — “More by artist”, “Similar songs”, and lyrics after each track
 - Discovery — `/discover` personalized picks via LLM from your download history
@@ -181,6 +182,7 @@ Restart after `.env` or cookie changes: `sudo systemctl restart hiit-radio`.
 | `/premium` | View tier/quota and buy day-pass or premium with Stars |
 | `/invite` | Personal invite link (3 verified joins = +10 today) |
 | `/liked` | Saved favorites |
+| `/playlists` | Your playlists and the ones you follow |
 | `/top` | Charts |
 | `/aboutme` | About the bot and developer (Persian) |
 | `/cancel` | Stop any background job |

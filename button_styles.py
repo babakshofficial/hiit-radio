@@ -26,6 +26,8 @@ RULES = [
     ("fav:del:*", DANGER),
     ("unfollow:*", DANGER),
     ("changelog:sk:del:*", DANGER),
+    ("upl:del:*", DANGER),
+    ("upl:delok:*", DANGER),
     ("changelog:skip", DANGER),
     ("changelog:lang:skip:*", DANGER),
     ("usub:adm:no:*", DANGER),
@@ -46,6 +48,11 @@ RULES = [
     ("artistpick:album:*", None),
     ("artistpick:track:*", None),
     ("lang:*", None),
+    ("upl:up:*", None),
+    ("upl:dn:*", None),
+    ("upl:rm:*", None),
+    ("upl:e:*", None),
+    ("upl:v:*", None),
     ("qual:*", None),
     # Positive / confirm / money -> green
     ("pay:*", SUCCESS),
@@ -60,6 +67,8 @@ RULES = [
     ("changelog:lang:send:*", SUCCESS),
     ("changelog:sk:send:*", SUCCESS),
     ("changelog:sumsend", SUCCESS),
+    ("upl:dl:*", SUCCESS),
+    ("upl:fo:*", SUCCESS),
     ("fav:add:*", SUCCESS),
     ("follow:*", SUCCESS),
     ("artistpick:profile:follow:*", SUCCESS),
@@ -77,6 +86,7 @@ RULES = [
     ("liked:*", PRIMARY),
     ("changelog:*", PRIMARY),
     ("usub:*", PRIMARY),
+    ("upl:*", PRIMARY),
     ("awiz:*", PRIMARY),
 ]
 
