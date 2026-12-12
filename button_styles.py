@@ -41,6 +41,8 @@ RULES = [
     ("rpt:*", None),
     ("searchpick:*", None),
     ("toppick:*", None),
+    ("top:*", None),
+    ("topart:*", None),
     ("alt:*", None),
     ("catpick:*", None),
     ("discoverpick:*", None),

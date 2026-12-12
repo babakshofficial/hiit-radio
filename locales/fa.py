@@ -226,6 +226,11 @@ STRINGS = {
     # --- top ---
     "top_header": "🏆 محبوب‌ترین‌ها ({period}):\n",
     "top_empty": "فعلاً آماری برای این بازه نیست.",
+    "top_artists_header": "🎤 خوانندگان برتر ({period}):\n",
+    "chart_stats": "· بهترین رتبه #{peak} · {weeks} هفته",
+    "chart_legend": "▲▼ تغییر نسبت به دورهٔ قبل · 🆕 تازه‌وارد",
+    "chart_tab_songs": "🎵 آهنگ‌ها",
+    "chart_tab_artists": "🎤 خوانندگان",
     "top_period_day": "۲۴ ساعت",
     "top_period_week": "هفته",
     "top_period_all": "همه زمان‌ها",

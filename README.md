@@ -18,7 +18,7 @@ The user interface is in **Persian (Farsi)**. Admin tooling and this documentati
 - Download history — `/history` with one-tap re-download buttons
 - Favorites — ❤️ button after download; browse with `/liked`
 - Playlists — `/playlists` to create named playlists; ➕ Playlist button under each track; reorder, rename, download all, and share a public link (`t.me/<bot>?start=pl_<token>`) that others can follow. Also in the web app (`/playlists`): create, rename, reorder, remove, public/private, copy share link, follow, per-track download. Limits: free 5 playlists × 50 tracks, premium 50 × 200 (`PLAYLIST_FREE_MAX`, `PLAYLIST_FREE_MAX_TRACKS`, `PLAYLIST_PREMIUM_MAX`, `PLAYLIST_PREMIUM_MAX_TRACKS`)
-- Charts — `/top` (`day` / `week` / `all`) from bot download stats
+- Charts — `/top` (`day` / `week` / `all`, songs or artists) from bot download stats, with movement vs. the previous period (▲▼, 🆕 new, 🔁 re-entry) and, on the weekly chart, peak position and weeks on chart; tap an artist to open their page
 - Recommendations — “More by artist”, “Similar songs”, and lyrics after each track
 - Discovery — `/discover` personalized picks via LLM from your download history
 - Cancel — `/cancel` stops every background job the user has running (downloads, playlists, LLM calls)
@@ -184,7 +184,7 @@ Restart after `.env` or cookie changes: `sudo systemctl restart hiit-radio`.
 | `/invite` | Personal invite link (3 verified joins = +10 today) |
 | `/liked` | Saved favorites |
 | `/playlists` | Your playlists and the ones you follow |
-| `/top` | Charts |
+| `/top` | Charts (`/top artists`, `/top day`, `/top all`; toggle buttons under the chart) |
 | `/aboutme` | About the bot and developer (Persian) |
 | `/cancel` | Stop any background job |
 

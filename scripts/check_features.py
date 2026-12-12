@@ -780,6 +780,78 @@ def check_paysupport_needs_no_channel_and_reaches_admin():
         bot_main.error_report.submit_and_notify = real_submit
 
 
+def _log_at(db, ts, title, artist, n=1):
+    for _ in range(n):
+        db.log_download("9", title, artist, "youtube", None, None, None, False)
+    with db._conn() as conn:
+        conn.execute(
+            "UPDATE download_history SET created_at=? WHERE created_at > ?",
+            (ts, ts + 60),
+        )
+
+
+def check_chart_movement_new_and_history():
+    import charts
+    db = fresh_db()
+    now = time.time()
+    day = 86400
+    # Three non-overlapping 7-day windows, oldest first.
+    _log_at(db, now - 17 * day, "A", "X", 5)   # two weeks back: A #1, E #2
+    _log_at(db, now - 17 * day, "E", "V", 2)
+    _log_at(db, now - 10 * day, "A", "X", 5)   # last week: A, B, C
+    _log_at(db, now - 10 * day, "B", "Y", 3)
+    _log_at(db, now - 10 * day, "C", "Z", 1)
+    _log_at(db, now - 2 * day, "B", "Y", 6)    # this week: B, A, D, E, C
+    _log_at(db, now - 2 * day, "A", "X", 4)
+    _log_at(db, now - 2 * day, "D", "W", 3)
+    _log_at(db, now - 2 * day, "E", "V", 2)
+    _log_at(db, now - 2 * day, "C", "Z", 1)
+
+    rows = {r["title"]: r for r in charts.get_chart(db, "songs", "week", now=now)}
+    got = {t: (r["rank"], r["movement"], r["delta"], r["peak"], r["weeks"]) for t, r in rows.items()}
+    assert got == {
+        "B": (1, "up", 1, 1, 2),
+        "A": (2, "down", 1, 1, 3),
+        "D": (3, "new", 0, 3, 1),
+        "E": (4, "back", 0, 2, 2),
+        "C": (5, "down", 2, 3, 2),
+    }, got
+    marks = {t: charts.movement_mark(r) for t, r in rows.items()}
+    assert marks == {"B": "▲1", "A": "▼1", "D": "🆕", "E": "🔁", "C": "▼2"}, marks
+
+    artists = {r["artist"]: r for r in charts.get_chart(db, "artists", "week", now=now)}
+    assert artists["Y"]["rank"] == 1 and artists["Y"]["movement"] == "up"
+
+    # The 24h chart compares with the day before; all-time has no movement.
+    assert all(r["weeks"] is None for r in charts.get_chart(db, "songs", "day", now=now))
+    assert all(r["movement"] is None for r in charts.get_chart(db, "songs", "all", now=now))
+
+
+def check_top_toggles_and_artist_rows():
+    db = bot_main.user_manager.database
+    seed_chart(db)
+    context = _context()
+    message, edits = _press("top:artists:week", context)
+    assert edits, "the toggle edits the chart in place"
+    assert context.user_data["top_artist_cache"], "artist rows are remembered"
+    first = context.user_data["top_artist_cache"]["1"]
+    opened = {}
+
+    async def fake_open(message, name, ctx, user_id):
+        opened["name"] = name
+
+    real = bot_main._open_artist_by_name
+    bot_main._open_artist_by_name = fake_open
+    try:
+        _press("topart:1", context)
+    finally:
+        bot_main._open_artist_by_name = real
+    assert opened["name"] == first
+
+    _press("top:songs:all", context)
+    assert context.user_data["top_cache"], "song rows keep their download buttons"
+
+
 def _init_playlists():
     import user_playlists
     user_playlists.init(
