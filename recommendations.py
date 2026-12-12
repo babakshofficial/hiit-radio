@@ -125,6 +125,12 @@ def recommendation_keyboard(
                     callback_data=f"fav:add:{token}",
                 )
             )
+        row2.append(
+            InlineKeyboardButton(
+                msg.t("btn_add_playlist"),
+                callback_data=f"upl:add:{token}",
+            )
+        )
     if row2:
         buttons.append(row2)
 
