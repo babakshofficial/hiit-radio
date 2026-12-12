@@ -21,6 +21,7 @@ PUBLIC_COMMANDS = (
     ("history", "cmd_history"),
     ("liked", "cmd_liked"),
     ("top", "cmd_top"),
+    ("new", "cmd_new"),
     ("discover", "cmd_discover"),
     ("quality", "cmd_quality"),
     ("mix", "cmd_mix"),

@@ -23,6 +23,7 @@ Set `MENU_BUTTON_MODE=commands` (default) or `webapp` with HTTPS `WEBAPP_URL`.
 - **Users:** language, commands_lang, quota, subscriptions, favorites, follows.
 - **Cache:** file paths + optional `telegram_file_id`.
 - **Community:** `user_music_submissions` → approved tracks in catalog search.
+- **New releases feed:** `new_releases.refresh` (daily job, or in the background when `/new` finds it stale) asks Deezer for the latest albums of followed artists plus the week's top 20 chart artists (matched by exact name) and stores the last 14 days in `release_feed`. `/new` only reads that table.
 - **Changelog:** pending file + `changelog_entries` for skipped broadcasts.
 
 ## Localization

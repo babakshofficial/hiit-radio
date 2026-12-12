@@ -19,6 +19,7 @@ The user interface is in **Persian (Farsi)**. Admin tooling and this documentati
 - Favorites — ❤️ button after download; browse with `/liked`
 - Charts — `/top` (`day` / `week` / `all`) from bot download stats
 - Recommendations — “More by artist”, “Similar songs”, and lyrics after each track
+- New releases — `/new` lists singles, EPs and albums from the last 14 days by artists anyone follows and this week's top chart artists (Deezer), with one-tap album download; refreshed daily in the background
 - Discovery — `/discover` personalized picks via LLM from your download history
 - Cancel — `/cancel` stops every background job the user has running (downloads, playlists, LLM calls)
 - Rate limiting — daily per-tier quotas (free 10, premium 100, unlimited)
@@ -181,6 +182,7 @@ Restart after `.env` or cookie changes: `sudo systemctl restart hiit-radio`.
 | `/premium` | View tier/quota and buy day-pass or premium with Stars |
 | `/invite` | Personal invite link (3 verified joins = +10 today) |
 | `/liked` | Saved favorites |
+| `/new` | New releases from followed and charting artists |
 | `/top` | Charts |
 | `/aboutme` | About the bot and developer (Persian) |
 | `/cancel` | Stop any background job |
