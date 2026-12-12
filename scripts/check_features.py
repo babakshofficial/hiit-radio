@@ -780,6 +780,46 @@ def check_paysupport_needs_no_channel_and_reaches_admin():
         bot_main.error_report.submit_and_notify = real_submit
 
 
+def check_track_social_proof_caption():
+    import social_proof
+    from cache_manager import content_key
+    db = fresh_db()
+    # Nothing yet: first download of a track shows no line.
+    assert social_proof.track_caption(db, "Song", "Band") is None
+    db.log_download("1", "Song", "Band", "youtube", None, None, None, False)
+    db.log_download("2", " song ", "BAND", "youtube", None, None, None, False)
+    db.log_download("3", "Other", "Band", "youtube", None, None, None, False)
+    for uid in ("1", "2"):
+        db.touch_user(uid)
+        db.add_favorite(uid, "Song", "Band", content_key=content_key("Song", "Band", ""))
+    # Two earlier downloads (case/space-insensitive) + the one being sent.
+    assert social_proof.track_caption(db, "Song", "Band") == "❤️ 2 · ⬇️ 3"
+    assert social_proof.track_caption(db, "Other", "Band") == "⬇️ 2"
+
+    class Broken:
+        def track_social_counts(self, *a):
+            raise RuntimeError("db down")
+
+    assert social_proof.track_caption(Broken(), "Song", "Band") is None, "never blocks delivery"
+    assert bot_main.msg.compact_count(1234) == "1.2k"
+    assert bot_main.msg.compact_count(999_950) == "1M"
+
+
+def check_sent_track_carries_social_caption():
+    db = bot_main.user_manager.database
+    for uid in ("5001", "5002"):
+        db.log_download(uid, "Caption Song", "Caption Band", "youtube", None, None, None, False)
+    sent = {}
+
+    class Msg:
+        async def reply_audio(self, audio, **kw):
+            sent.update(kw)
+
+    meta = SimpleNamespace(title="Caption Song", artist="Caption Band")
+    asyncio.run(bot_main._send_track_audio(Msg(), meta, "file-id", "youtube_cache_id"))
+    assert sent["caption"] == "⬇️ 3", sent
+
+
 def check_new_commands_and_handlers_are_listed():
     import bot_commands
     public = dict(bot_commands.PUBLIC_COMMANDS)

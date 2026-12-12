@@ -102,6 +102,7 @@ import error_report
 import support_chat
 import admin_wizard
 import changelog
+import social_proof
 import user_submissions
 import bot_commands
 
@@ -2198,6 +2199,9 @@ async def _send_track_audio(message, metadata, file_path, platform, reply_markup
     kwargs = {
         "title": metadata.title,
         "performer": metadata.artist,
+        "caption": social_proof.track_caption(
+            user_manager.database, metadata.title, metadata.artist,
+        ),
         "reply_markup": reply_markup,
         "connect_timeout": TG_CONNECT_TIMEOUT,
         "read_timeout": TG_READ_TIMEOUT,

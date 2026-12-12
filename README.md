@@ -17,6 +17,7 @@ The user interface is in **Persian (Farsi)**. Admin tooling and this documentati
 - Inline mode — search from any chat (`@YourBot song name`)
 - Download history — `/history` with one-tap re-download buttons
 - Favorites — ❤️ button after download; browse with `/liked`
+- Social proof — each delivered track's caption shows how many users favorited it and how often it was downloaded (`❤️ 12 · ⬇️ 1.3k`), once there is something to show
 - Charts — `/top` (`day` / `week` / `all`) from bot download stats
 - Recommendations — “More by artist”, “Similar songs”, and lyrics after each track
 - Discovery — `/discover` personalized picks via LLM from your download history

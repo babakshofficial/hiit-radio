@@ -135,6 +135,9 @@ CREATE TABLE IF NOT EXISTS favorites (
 CREATE INDEX IF NOT EXISTS idx_favorites_user_time
     ON favorites(user_id, created_at DESC);
 
+CREATE INDEX IF NOT EXISTS idx_favorites_key
+    ON favorites(content_key);
+
 CREATE TABLE IF NOT EXISTS subscriptions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id TEXT NOT NULL,
@@ -701,6 +704,19 @@ class Database:
                     "SELECT * FROM favorites WHERE id=?", (favorite_id,)
                 ).fetchone()
             return dict(row) if row else None
+
+    def track_social_counts(self, content_key, title, artist):
+        """(users who favorited, total downloads) for one track."""
+        with self._conn() as conn:
+            likes = conn.execute(
+                "SELECT COUNT(*) AS c FROM favorites WHERE content_key=?", (content_key,)
+            ).fetchone()["c"]
+            downloads = conn.execute(
+                """SELECT COUNT(*) AS c FROM download_history
+                   WHERE LOWER(TRIM(title))=? AND LOWER(TRIM(COALESCE(artist, '')))=?""",
+                ((title or "").strip().lower(), (artist or "").strip().lower()),
+            ).fetchone()["c"]
+        return int(likes), int(downloads)
 
     # --- Charts ---
 

@@ -23,6 +23,7 @@ Set `MENU_BUTTON_MODE=commands` (default) or `webapp` with HTTPS `WEBAPP_URL`.
 - **Users:** language, commands_lang, quota, subscriptions, favorites, follows.
 - **Cache:** file paths + optional `telegram_file_id`.
 - **Community:** `user_music_submissions` → approved tracks in catalog search.
+- **Track captions:** `social_proof.track_caption` counts `favorites` (by `content_key`) and `download_history` (case/space-insensitive title + artist) for the audio caption; failures return no caption so delivery never blocks.
 - **Changelog:** pending file + `changelog_entries` for skipped broadcasts.
 
 ## Localization
