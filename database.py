@@ -51,6 +51,9 @@ CREATE TABLE IF NOT EXISTS download_history (
 CREATE INDEX IF NOT EXISTS idx_history_user_time
     ON download_history(user_id, created_at DESC);
 
+CREATE INDEX IF NOT EXISTS idx_history_time
+    ON download_history(created_at);
+
 CREATE TABLE IF NOT EXISTS cache_files (
     content_key TEXT PRIMARY KEY,
     path TEXT NOT NULL,
@@ -134,6 +137,59 @@ CREATE TABLE IF NOT EXISTS favorites (
 
 CREATE INDEX IF NOT EXISTS idx_favorites_user_time
     ON favorites(user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS release_feed (
+    album_id TEXT PRIMARY KEY,
+    artist_id TEXT NOT NULL,
+    artist_name TEXT NOT NULL,
+    title TEXT NOT NULL,
+    release_date TEXT NOT NULL,
+    record_type TEXT,
+    link TEXT NOT NULL,
+    refreshed_at REAL NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_release_feed_date
+    ON release_feed(release_date DESC);
+
+CREATE INDEX IF NOT EXISTS idx_favorites_key
+    ON favorites(content_key);
+
+CREATE TABLE IF NOT EXISTS playlists (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    is_public INTEGER NOT NULL DEFAULT 0,
+    share_token TEXT NOT NULL UNIQUE,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_playlists_owner
+    ON playlists(owner_id, created_at);
+
+CREATE TABLE IF NOT EXISTS playlist_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    playlist_id INTEGER NOT NULL,
+    position INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    artist TEXT,
+    album TEXT,
+    content_key TEXT NOT NULL,
+    added_at REAL NOT NULL,
+    FOREIGN KEY (playlist_id) REFERENCES playlists(id),
+    UNIQUE(playlist_id, content_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_playlist_items_order
+    ON playlist_items(playlist_id, position);
+
+CREATE TABLE IF NOT EXISTS playlist_follows (
+    user_id TEXT NOT NULL,
+    playlist_id INTEGER NOT NULL,
+    created_at REAL NOT NULL,
+    PRIMARY KEY (user_id, playlist_id)
+);
 
 CREATE TABLE IF NOT EXISTS subscriptions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -398,6 +454,7 @@ class Database:
                 "ALTER TABLE payments ADD COLUMN grant_ref INTEGER",
                 "ALTER TABLE payments ADD COLUMN grant_days INTEGER",
                 "ALTER TABLE payments ADD COLUMN refunded_at REAL",
+                "ALTER TABLE followed_artists ADD COLUMN alerts_muted INTEGER DEFAULT 0",
             ):
                 try:
                     conn.execute(statement)
@@ -702,6 +759,209 @@ class Database:
                 ).fetchone()
             return dict(row) if row else None
 
+    def track_social_counts(self, content_key, title, artist):
+        """(users who favorited, total downloads) for one track."""
+        with self._conn() as conn:
+            likes = conn.execute(
+                "SELECT COUNT(*) AS c FROM favorites WHERE content_key=?", (content_key,)
+            ).fetchone()["c"]
+            downloads = conn.execute(
+                """SELECT COUNT(*) AS c FROM download_history
+                   WHERE LOWER(TRIM(title))=? AND LOWER(TRIM(COALESCE(artist, '')))=?""",
+                ((title or "").strip().lower(), (artist or "").strip().lower()),
+            ).fetchone()["c"]
+        return int(likes), int(downloads)
+
+    # --- User playlists ---
+
+    def create_playlist(self, owner_id, name, share_token):
+        now = time.time()
+        with self._conn() as conn:
+            cur = conn.execute(
+                """INSERT INTO playlists
+                   (owner_id, name, is_public, share_token, created_at, updated_at)
+                   VALUES (?, ?, 0, ?, ?, ?)""",
+                (str(owner_id), name, share_token, now, now),
+            )
+            return cur.lastrowid
+
+    def count_playlists(self, owner_id):
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS c FROM playlists WHERE owner_id=?", (str(owner_id),)
+            ).fetchone()
+            return int(row["c"])
+
+    def list_playlists(self, owner_id):
+        with self._conn() as conn:
+            rows = conn.execute(
+                """SELECT p.*, (SELECT COUNT(*) FROM playlist_items i
+                                WHERE i.playlist_id=p.id) AS track_count
+                   FROM playlists p WHERE p.owner_id=?
+                   ORDER BY p.created_at""",
+                (str(owner_id),),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def list_followed_playlists(self, user_id):
+        """Public playlists the user follows (a playlist made private drops out)."""
+        with self._conn() as conn:
+            rows = conn.execute(
+                """SELECT p.*, (SELECT COUNT(*) FROM playlist_items i
+                                WHERE i.playlist_id=p.id) AS track_count
+                   FROM playlist_follows f JOIN playlists p ON p.id=f.playlist_id
+                   WHERE f.user_id=? AND p.is_public=1
+                   ORDER BY f.created_at""",
+                (str(user_id),),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_playlist(self, playlist_id):
+        with self._conn() as conn:
+            row = conn.execute(
+                """SELECT p.*, (SELECT COUNT(*) FROM playlist_items i
+                                WHERE i.playlist_id=p.id) AS track_count,
+                          (SELECT COUNT(*) FROM playlist_follows f
+                                WHERE f.playlist_id=p.id) AS follower_count
+                   FROM playlists p WHERE p.id=?""",
+                (int(playlist_id),),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def get_playlist_by_token(self, share_token):
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT id FROM playlists WHERE share_token=?", (share_token,)
+            ).fetchone()
+        return self.get_playlist(row["id"]) if row else None
+
+    def rename_playlist(self, playlist_id, name):
+        with self._conn() as conn:
+            cur = conn.execute(
+                "UPDATE playlists SET name=?, updated_at=? WHERE id=?",
+                (name, time.time(), int(playlist_id)),
+            )
+            return cur.rowcount > 0
+
+    def set_playlist_public(self, playlist_id, is_public):
+        with self._conn() as conn:
+            cur = conn.execute(
+                "UPDATE playlists SET is_public=?, updated_at=? WHERE id=?",
+                (1 if is_public else 0, time.time(), int(playlist_id)),
+            )
+            return cur.rowcount > 0
+
+    def delete_playlist(self, playlist_id):
+        playlist_id = int(playlist_id)
+        with self._conn() as conn:
+            conn.execute("DELETE FROM playlist_items WHERE playlist_id=?", (playlist_id,))
+            conn.execute("DELETE FROM playlist_follows WHERE playlist_id=?", (playlist_id,))
+            cur = conn.execute("DELETE FROM playlists WHERE id=?", (playlist_id,))
+            return cur.rowcount > 0
+
+    def add_playlist_item(self, playlist_id, title, artist, album, content_key, max_items):
+        """Append a track. Returns ``added``, ``exists`` or ``full``."""
+        playlist_id = int(playlist_id)
+        now = time.time()
+        with self._conn() as conn:
+            if conn.execute(
+                "SELECT 1 FROM playlist_items WHERE playlist_id=? AND content_key=?",
+                (playlist_id, content_key),
+            ).fetchone():
+                return "exists"
+            row = conn.execute(
+                """SELECT COUNT(*) AS c, COALESCE(MAX(position), -1) AS last
+                   FROM playlist_items WHERE playlist_id=?""",
+                (playlist_id,),
+            ).fetchone()
+            if row["c"] >= max_items:
+                return "full"
+            conn.execute(
+                """INSERT INTO playlist_items
+                   (playlist_id, position, title, artist, album, content_key, added_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (playlist_id, row["last"] + 1, title, artist, album, content_key, now),
+            )
+            conn.execute(
+                "UPDATE playlists SET updated_at=? WHERE id=?", (now, playlist_id)
+            )
+            return "added"
+
+    def list_playlist_items(self, playlist_id):
+        with self._conn() as conn:
+            rows = conn.execute(
+                """SELECT * FROM playlist_items WHERE playlist_id=?
+                   ORDER BY position, id""",
+                (int(playlist_id),),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_playlist_item(self, item_id):
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT * FROM playlist_items WHERE id=?", (int(item_id),)
+            ).fetchone()
+            return dict(row) if row else None
+
+    def remove_playlist_item(self, item_id):
+        with self._conn() as conn:
+            cur = conn.execute("DELETE FROM playlist_items WHERE id=?", (int(item_id),))
+            return cur.rowcount > 0
+
+    def move_playlist_item(self, item_id, delta):
+        """Swap a track with its neighbour (``delta`` -1 = up, +1 = down)."""
+        with self._conn() as conn:
+            item = conn.execute(
+                "SELECT id, playlist_id, position FROM playlist_items WHERE id=?",
+                (int(item_id),),
+            ).fetchone()
+            if not item:
+                return False
+            if delta < 0:
+                other = conn.execute(
+                    """SELECT id, position FROM playlist_items
+                       WHERE playlist_id=? AND (position<? OR (position=? AND id<?))
+                       ORDER BY position DESC, id DESC LIMIT 1""",
+                    (item["playlist_id"], item["position"], item["position"], item["id"]),
+                ).fetchone()
+            else:
+                other = conn.execute(
+                    """SELECT id, position FROM playlist_items
+                       WHERE playlist_id=? AND (position>? OR (position=? AND id>?))
+                       ORDER BY position, id LIMIT 1""",
+                    (item["playlist_id"], item["position"], item["position"], item["id"]),
+                ).fetchone()
+            if not other:
+                return False
+            a, b = item["position"], other["position"]
+            if a == b:
+                b = a + (1 if delta > 0 else -1)
+            conn.execute("UPDATE playlist_items SET position=? WHERE id=?", (b, item["id"]))
+            conn.execute("UPDATE playlist_items SET position=? WHERE id=?", (a, other["id"]))
+            return True
+
+    def follow_playlist(self, user_id, playlist_id):
+        with self._conn() as conn:
+            conn.execute(
+                """INSERT OR IGNORE INTO playlist_follows (user_id, playlist_id, created_at)
+                   VALUES (?, ?, ?)""",
+                (str(user_id), int(playlist_id), time.time()),
+            )
+
+    def unfollow_playlist(self, user_id, playlist_id):
+        with self._conn() as conn:
+            conn.execute(
+                "DELETE FROM playlist_follows WHERE user_id=? AND playlist_id=?",
+                (str(user_id), int(playlist_id)),
+            )
+
+    def is_following_playlist(self, user_id, playlist_id):
+        with self._conn() as conn:
+            return bool(conn.execute(
+                "SELECT 1 FROM playlist_follows WHERE user_id=? AND playlist_id=?",
+                (str(user_id), int(playlist_id)),
+            ).fetchone())
+
     # --- Charts ---
 
     def get_top_songs(self, period="week", limit=10):
@@ -745,6 +1005,31 @@ class Database:
                 (cutoff, limit),
             ).fetchall()
             return [dict(r) for r in rows]
+
+    def chart_window(self, kind, start, end, limit=50):
+        """Ranked songs or artists downloaded in [start, end), with a stable key."""
+        if kind == "artists":
+            sql = """SELECT LOWER(TRIM(artist)) AS chart_key, NULL AS title,
+                            MAX(artist) AS artist, COUNT(*) AS cnt
+                     FROM download_history
+                     WHERE created_at >= ? AND created_at < ?
+                       AND artist IS NOT NULL AND TRIM(artist) != ''
+                     GROUP BY LOWER(TRIM(artist))
+                     ORDER BY cnt DESC, MAX(created_at) DESC
+                     LIMIT ?"""
+        else:
+            sql = """SELECT LOWER(TRIM(title)) || '|' || LOWER(TRIM(COALESCE(artist, '')))
+                              AS chart_key,
+                            MAX(title) AS title, MAX(artist) AS artist, COUNT(*) AS cnt
+                     FROM download_history
+                     WHERE created_at >= ? AND created_at < ?
+                       AND title IS NOT NULL AND TRIM(title) != ''
+                     GROUP BY LOWER(TRIM(title)), LOWER(TRIM(COALESCE(artist, '')))
+                     ORDER BY cnt DESC, MAX(created_at) DESC
+                     LIMIT ?"""
+        with self._conn() as conn:
+            rows = conn.execute(sql, (start, end, limit)).fetchall()
+        return [dict(r, rank=i) for i, r in enumerate(rows, 1)]
 
     # --- Cache index ---
 
@@ -2099,11 +2384,64 @@ class Database:
             ).fetchall()
             return [r["deezer_artist_id"] for r in rows]
 
+    def list_followed_artists_distinct(self):
+        """(deezer_artist_id, artist_name) for every artist anyone follows."""
+        with self._conn() as conn:
+            rows = conn.execute(
+                """SELECT deezer_artist_id, MAX(artist_name) AS artist_name
+                   FROM followed_artists GROUP BY deezer_artist_id""",
+            ).fetchall()
+            return [(r["deezer_artist_id"], r["artist_name"]) for r in rows]
+
+    def upsert_release_feed(self, rows):
+        now = time.time()
+        with self._conn() as conn:
+            conn.executemany(
+                """INSERT INTO release_feed
+                   (album_id, artist_id, artist_name, title, release_date,
+                    record_type, link, refreshed_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(album_id) DO UPDATE SET
+                     artist_name=excluded.artist_name, title=excluded.title,
+                     release_date=excluded.release_date,
+                     record_type=excluded.record_type, link=excluded.link,
+                     refreshed_at=excluded.refreshed_at""",
+                [
+                    (r["album_id"], r["artist_id"], r["artist_name"], r["title"],
+                     r["release_date"], r.get("record_type"), r["link"], now)
+                    for r in rows
+                ],
+            )
+
+    def prune_release_feed(self, oldest_date):
+        with self._conn() as conn:
+            conn.execute("DELETE FROM release_feed WHERE release_date < ?", (oldest_date,))
+
+    def list_release_feed(self, oldest_date, limit=15):
+        with self._conn() as conn:
+            rows = conn.execute(
+                """SELECT * FROM release_feed WHERE release_date >= ?
+                   ORDER BY release_date DESC, refreshed_at DESC LIMIT ?""",
+                (oldest_date, limit),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def set_artist_alerts_muted(self, user_id, deezer_artist_id, muted):
+        """Mute or unmute new-release alerts for one followed artist."""
+        with self._conn() as conn:
+            cur = conn.execute(
+                """UPDATE followed_artists SET alerts_muted=?
+                   WHERE user_id=? AND deezer_artist_id=?""",
+                (1 if muted else 0, str(user_id), str(deezer_artist_id)),
+            )
+            return cur.rowcount > 0
+
     def get_followers(self, deezer_artist_id):
+        """Followers who still want new-release alerts for this artist."""
         with self._conn() as conn:
             rows = conn.execute(
                 """SELECT user_id, created_at FROM followed_artists
-                   WHERE deezer_artist_id=?""",
+                   WHERE deezer_artist_id=? AND COALESCE(alerts_muted, 0)=0""",
                 (deezer_artist_id,),
             ).fetchall()
             return [(r["user_id"], r["created_at"]) for r in rows]

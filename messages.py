@@ -851,6 +851,28 @@ def playlist_zip_sending(name, count):
     return t("playlist_zip_sending", name=name, count=count)
 
 
+def compact_count(n):
+    """1234 -> 1.2k, 1200000 -> 1.2M."""
+    n = int(n or 0)
+    # 999_950 would round to "1000.0k", so it is shown as millions.
+    for threshold, size, suffix in ((999_950, 1_000_000, "M"), (1_000, 1_000, "k")):
+        if n >= threshold:
+            value = f"{n / size:.1f}".rstrip("0").rstrip(".")
+            return f"{value}{suffix}"
+    return str(n)
+
+
+def track_social_line(likes, downloads):
+    """'❤️ 12 · ⬇️ 1.3k', or '' when there's nothing worth showing."""
+    if not likes and downloads < 2:
+        return ""
+    parts = []
+    if likes:
+        parts.append(f"❤️ {compact_count(likes)}")
+    parts.append(f"⬇️ {compact_count(downloads)}")
+    return " · ".join(parts)
+
+
 def playlist_zip_caption(name, count):
     return t("playlist_zip_caption", name=name, count=count)
 

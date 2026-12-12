@@ -103,6 +103,10 @@ import support_chat
 import admin_wizard
 import changelog
 import browse
+import new_releases
+import social_proof
+import charts
+import user_playlists
 import user_submissions
 import bot_commands
 
@@ -625,6 +629,9 @@ async def consume_await_input(update: Update, context: ContextTypes.DEFAULT_TYPE
     if user_submissions.is_wizard(pending):
         await user_submissions.on_text(update, context, pending)
         return True
+    if user_playlists.is_input(pending):
+        await user_playlists.on_text(update, context, pending)
+        return True
     lang_edit = None
     if kind == "changelog_lang_edit":
         data = pending.get("data") or {}
@@ -681,6 +688,11 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 text, reply_markup=_start_menu_keyboard(user.id),
             )
         return
+    share_token = user_playlists.parse_start_payload(args)
+    if user and share_token:
+        if await ensure_access(update, context):
+            await user_playlists.open_shared(update.message, user.id, share_token)
+        return
     if args and str(args[0]).lower().startswith("premium"):
         if await ensure_access(update, context):
             snap = entitlements.status_snapshot(
@@ -725,8 +737,14 @@ def _start_menu_keyboard(user_id=None):
                 InlineKeyboardButton(msg.t("menu_liked"), callback_data="menu:liked"),
             ],
             [
+                InlineKeyboardButton(msg.t("menu_playlists"), callback_data="menu:playlists"),
+            ],
+            [
                 InlineKeyboardButton(msg.t("menu_top"), callback_data="menu:top"),
                 InlineKeyboardButton(msg.t("menu_discover"), callback_data="menu:discover"),
+            ],
+            [
+                InlineKeyboardButton(msg.t("menu_new_releases"), callback_data="menu:new"),
             ],
             [
                 InlineKeyboardButton(msg.t("menu_following"), callback_data="menu:following"),
@@ -1142,6 +1160,28 @@ async def _browse_callback(update, context, data):
         )
 
 
+async def new_releases_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await ensure_access(update, context):
+        return
+    await _touch_user(update)
+    _maybe_refresh_new_releases(context)
+    text, markup = new_releases.feed_view(user_manager.database, _back_row)
+    await update.effective_message.reply_text(text, reply_markup=markup)
+
+
+def _maybe_refresh_new_releases(context):
+    """Start a background refresh when the feed is stale (never blocks /new)."""
+    if new_releases.is_stale() and not new_releases._state["running"]:
+        context.application.create_task(new_releases.refresh(user_manager.database))
+
+
+async def _new_releases_job(context: ContextTypes.DEFAULT_TYPE):
+    try:
+        await new_releases.refresh(user_manager.database)
+    except Exception:
+        logger.exception("New releases refresh failed")
+
+
 async def _weekly_mix_job(context: ContextTypes.DEFAULT_TYPE):
     await weekly_mix.run_due(context.bot, user_manager.database)
 
@@ -1528,6 +1568,32 @@ async def history_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
+async def playlists_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await ensure_access(update, context):
+        return
+    await _touch_user(update)
+    await user_playlists.show_list(update.effective_message, update.effective_user.id)
+
+
+async def _download_playlist_items(update, context, items, name):
+    """Download every track of a user playlist, like an album."""
+    message = update.effective_message
+    if await _reject_if_busy(message, context):
+        return
+    tracks = []
+    for row in items:
+        meta = TrackMetadata()
+        meta.title = row["title"]
+        meta.artist = row.get("artist") or ""
+        meta.album = row.get("album")
+        meta.id = str(abs(hash(f"{meta.title}{meta.artist}upl")))
+        meta.type = "song"
+        tracks.append(meta)
+    await process_playlist(
+        update, context, tracks, name, orchestrator, user_manager, admin_logger,
+    )
+
+
 async def liked_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await ensure_access(update, context):
         return
@@ -1555,28 +1621,32 @@ async def liked_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
-async def top_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not await ensure_access(update, context):
-        return
-    await _touch_user(update)
-    message = update.effective_message
-    period = "week"
-    if context.args:
-        arg = (context.args[0] or "").strip().lower()
-        if arg in ("day", "week", "all"):
-            period = arg
-    songs = user_manager.database.get_top_songs(period=period, limit=10)
-    if not songs:
-        await message.reply_text(msg.top_empty(), reply_markup=_back_button())
-        return
-    lines = [msg.top_header(msg.top_period_label(period))]
+def _chart_view(context, kind="songs", period="week"):
+    """Text and keyboard for a chart; remembers rows for toppick/topart buttons."""
+    kind = kind if kind in charts.KINDS else "songs"
+    period = period if period in charts.PERIODS else "week"
+    rows = charts.get_chart(user_manager.database, kind, period, limit=10)
+    header_key = "top_artists_header" if kind == "artists" else "top_header"
+    lines = [msg.t(header_key, period=msg.top_period_label(period))]
     buttons = []
     context.user_data["top_cache"] = {}
-    for i, row in enumerate(songs, 1):
+    context.user_data["top_artist_cache"] = {}
+    if not rows:
+        lines = [msg.top_empty()]
+    for row in rows:
+        i = row["rank"]
         title = row.get("title") or msg.UNKNOWN
         artist = row.get("artist") or msg.UNKNOWN
-        cnt = row.get("cnt") or 0
-        lines.append(f"{i}. {title} — {artist} ({cnt})")
+        mark = charts.movement_mark(row)
+        name = artist if kind == "artists" else f"{title} — {artist}"
+        line = f"{i}. {mark} {name} ({row.get('cnt') or 0})" if mark else f"{i}. {name} ({row.get('cnt') or 0})"
+        if row.get("weeks") and row["weeks"] > 1:
+            line += " " + msg.t("chart_stats", peak=row["peak"], weeks=row["weeks"])
+        lines.append(line)
+        if kind == "artists":
+            context.user_data["top_artist_cache"][str(i)] = row.get("artist") or ""
+            buttons.append([InlineKeyboardButton(f"{i}. {artist}"[:60], callback_data=f"topart:{i}")])
+            continue
         meta = TrackMetadata()
         meta.title = title
         meta.artist = artist if artist != msg.UNKNOWN else ""
@@ -1584,16 +1654,39 @@ async def top_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         meta.type = "top"
         context.user_data["top_cache"][str(i)] = meta
         buttons.append([
-            InlineKeyboardButton(
-                msg.btn_download(title, i),
-                callback_data=f"toppick:{i}",
-            )
+            InlineKeyboardButton(msg.btn_download(title, i), callback_data=f"toppick:{i}"),
         ])
+    if rows and period != "all":
+        lines.append("")
+        lines.append(msg.t("chart_legend"))
+
+    def tab(label, k, p, on):
+        return InlineKeyboardButton(f"✅ {label}" if on else label, callback_data=f"top:{k}:{p}")
+
+    buttons.append([
+        tab(msg.t("chart_tab_songs"), "songs", period, kind == "songs"),
+        tab(msg.t("chart_tab_artists"), "artists", period, kind == "artists"),
+    ])
+    buttons.append([
+        tab(msg.top_period_label(p), kind, p, p == period) for p in charts.PERIODS
+    ])
     buttons.append(_back_row())
-    await message.reply_text(
-        "\n".join(lines),
-        reply_markup=InlineKeyboardMarkup(buttons),
-    )
+    return "\n".join(lines), InlineKeyboardMarkup(buttons)
+
+
+async def top_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await ensure_access(update, context):
+        return
+    await _touch_user(update)
+    period, kind = "week", "songs"
+    for arg in context.args or []:
+        arg = (arg or "").strip().lower()
+        if arg in charts.PERIODS:
+            period = arg
+        elif arg in charts.KINDS or arg == "artist":
+            kind = "artists" if arg.startswith("artist") else "songs"
+    text, markup = _chart_view(context, kind, period)
+    await update.effective_message.reply_text(text, reply_markup=markup)
 
 
 async def discover_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -2127,25 +2220,27 @@ async def artist_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await prompt_for_input(update.effective_message, context, "artist")
         return
     clear_await_input(context)
-    status = await update.message.reply_text(msg.searching())
+    await _open_artist_by_name(
+        update.effective_message, query, context, update.effective_user.id,
+    )
+
+
+async def _open_artist_by_name(message, query, context, user_id):
+    """Search artists by name: one hit opens the page, several show a picker."""
+    status = await message.reply_text(msg.searching())
     hits = await catalog.search_all(query, limit=8, db=user_manager.database)
     artists = [h for h in hits if h.kind == "artist"]
-    await status.delete()
+    try:
+        await status.delete()
+    except Exception:
+        pass
     if not artists:
-        await update.message.reply_text(
-            msg.artist_not_found(query), reply_markup=_back_button(),
-        )
+        await message.reply_text(msg.artist_not_found(query), reply_markup=_back_button())
         return
     if len(artists) == 1:
-        await _show_artist_page(
-            update.effective_message, artists[0].id, context,
-            user_id=update.effective_user.id,
-        )
+        await _show_artist_page(message, artists[0].id, context, user_id=user_id)
         return
-    await _show_artist_search_picker(
-        update.message, query, artists, context,
-        user_id=update.effective_user.id,
-    )
+    await _show_artist_search_picker(message, query, artists, context, user_id=user_id)
 
 
 async def follow_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -2208,30 +2303,44 @@ async def following_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await _show_following_list(update.message, update.effective_user.id, context)
 
 
-async def _show_following_list(message, user_id, context, reply_markup_extra=None):
+def _following_view(user_id):
+    """Text and keyboard for /following, or (None, None) when following nobody."""
     rows = user_manager.list_followed_artists(user_id)
     if not rows:
-        await message.reply_text(msg.not_following(), reply_markup=_back_button())
-        return
+        return None, None
     lines = [msg.following_header()]
     buttons = []
     for r in rows:
-        lines.append(f"• {r['artist_name']}")
+        muted = bool(r.get("alerts_muted"))
+        lines.append(f"• {r['artist_name']}{' 🔕' if muted else ''}")
         safe_name = (r["artist_name"] or "")[:20]
+        artist_id = r["deezer_artist_id"]
         buttons.append([
             InlineKeyboardButton(
                 msg.btn_unfollow(safe_name),
-                callback_data=f"unfollow:{r['deezer_artist_id']}",
+                callback_data=f"unfollow:{artist_id}",
             ),
             InlineKeyboardButton(
                 f"🎙 {safe_name}",
-                callback_data=f"artistpick:profile:follow:{r['deezer_artist_id']}",
+                callback_data=f"artistpick:profile:follow:{artist_id}",
+            ),
+            InlineKeyboardButton(
+                "🔕" if muted else "🔔",
+                callback_data=f"{'funmute' if muted else 'fmute'}:{artist_id}:list",
             ),
         ])
+    lines.append("")
+    lines.append(msg.t("following_alerts_legend"))
     _append_back(buttons)
-    await message.reply_text(
-        "\n".join(lines), reply_markup=InlineKeyboardMarkup(buttons),
-    )
+    return "\n".join(lines), InlineKeyboardMarkup(buttons)
+
+
+async def _show_following_list(message, user_id, context, reply_markup_extra=None):
+    text, markup = _following_view(user_id)
+    if text is None:
+        await message.reply_text(msg.not_following(), reply_markup=_back_button())
+        return
+    await message.reply_text(text, reply_markup=markup)
 
 
 def _store_audio_file_id(metadata, platform, msg):
@@ -2252,6 +2361,9 @@ async def _send_track_audio(message, metadata, file_path, platform, reply_markup
     kwargs = {
         "title": metadata.title,
         "performer": metadata.artist,
+        "caption": social_proof.track_caption(
+            user_manager.database, metadata.title, metadata.artist,
+        ),
         "reply_markup": reply_markup,
         "connect_timeout": TG_CONNECT_TIMEOUT,
         "read_timeout": TG_READ_TIMEOUT,
@@ -2444,6 +2556,10 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await user_submissions.on_callback(update, context)
         return
 
+    if data.startswith(f"{user_playlists.PREFIX}:"):
+        await user_playlists.on_callback(update, context)
+        return
+
     if data.startswith("changelog:"):
         await changelog.handle_callback(update, context)
         return
@@ -2502,6 +2618,8 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
         elif action == "browse":
             await browse_command(update, context)
+        elif action == "playlists":
+            await user_playlists.show_list(_ChatReply(context.bot, chat_id), user.id)
         elif action == "mix":
             text, keyboard = _mix_status(user.id)
             await context.bot.send_message(chat_id, text, reply_markup=keyboard)
@@ -2602,6 +2720,8 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         elif action == "discover":
             context.args = []
             await discover_command(update, context)
+        elif action == "new":
+            await new_releases_command(update, context)
         elif action == "premium":
             snap = entitlements.status_snapshot(user_manager.database, user.id)
             kb = payments.premium_keyboard()
@@ -3153,6 +3273,30 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
         return
 
+    if data.startswith("fmute:") or data.startswith("funmute:"):
+        action, artist_id, *where = data.split(":")
+        user_id = update.effective_user.id
+        muted = action == "fmute"
+        name = next(
+            (r["artist_name"] for r in user_manager.list_followed_artists(user_id)
+             if r["deezer_artist_id"] == artist_id),
+            None,
+        )
+        if name is None or not user_manager.database.set_artist_alerts_muted(user_id, artist_id, muted):
+            await query.message.reply_text(msg.not_following(), reply_markup=_back_button())
+            return
+        if where and where[0] == "list":
+            text, markup = _following_view(user_id)
+            try:
+                await query.edit_message_text(text, reply_markup=markup)
+                return
+            except Exception:
+                pass
+        await query.message.reply_text(msg.t(
+            "artist_alerts_muted" if muted else "artist_alerts_unmuted", name=name,
+        ))
+        return
+
     if data.startswith("unfollow:"):
         deezer_id = data.split(":", 1)[1]
         rows = user_manager.list_followed_artists(update.effective_user.id)
@@ -3271,6 +3415,24 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await query.message.reply_text(msg.pick_expired(), reply_markup=_back_button())
             return
         await _download_and_send(query.message, update.effective_user, meta, context)
+        return
+
+    if data.startswith("top:"):
+        _, kind, period = (data.split(":") + ["", ""])[:3]
+        text, markup = _chart_view(context, kind, period)
+        try:
+            await query.edit_message_text(text, reply_markup=markup)
+        except Exception as e:
+            if "not modified" not in str(e).lower():
+                await query.message.reply_text(text, reply_markup=markup)
+        return
+
+    if data.startswith("topart:"):
+        name = context.user_data.get("top_artist_cache", {}).get(data.split(":", 1)[1])
+        if not name:
+            await query.message.reply_text(msg.pick_expired_short(), reply_markup=_back_button())
+            return
+        await _open_artist_by_name(query.message, name, context, update.effective_user.id)
         return
 
     if data.startswith("toppick:"):
@@ -4087,6 +4249,7 @@ async def _on_startup(application):
         application.job_queue.run_repeating(_cookie_health_job, interval=3600, first=120)
         application.job_queue.run_repeating(_release_check_job, interval=6 * 3600, first=300)
         application.job_queue.run_repeating(_weekly_mix_job, interval=3600, first=600)
+        application.job_queue.run_repeating(_new_releases_job, interval=24 * 3600, first=1200)
         application.job_queue.run_repeating(_reconcile_payments_job, interval=3600, first=30)
     else:
         logger.warning(
@@ -4921,6 +5084,11 @@ def main():
         ),
         admin_id=ADMIN_ID,
     )
+    user_playlists.init(
+        user_manager=user_manager,
+        download_tracks=_download_playlist_items,
+        back_row=_back_row,
+    )
     user_submissions.init(
         user_manager=user_manager,
         downloader=downloader,
@@ -4956,6 +5124,7 @@ def main():
     application.add_handler(CommandHandler("export", export_command))
     application.add_handler(CommandHandler("history", history_command))
     application.add_handler(CommandHandler("liked", liked_command))
+    application.add_handler(CommandHandler("playlists", playlists_command))
     application.add_handler(CommandHandler("top", top_command))
     application.add_handler(CommandHandler("discover", discover_command))
     application.add_handler(CommandHandler("search", search_command))
@@ -4968,6 +5137,7 @@ def main():
     application.add_handler(CommandHandler("gift", gift_command))
     application.add_handler(CommandHandler("mix", mix_command))
     application.add_handler(CommandHandler("browse", browse_command))
+    application.add_handler(CommandHandler("new", new_releases_command))
     application.add_handler(CommandHandler("terms", terms_command))
     application.add_handler(CommandHandler("paysupport", paysupport_command))
     application.add_handler(CommandHandler("payments", payments_command))
