@@ -51,6 +51,9 @@ CREATE TABLE IF NOT EXISTS download_history (
 CREATE INDEX IF NOT EXISTS idx_history_user_time
     ON download_history(user_id, created_at DESC);
 
+CREATE INDEX IF NOT EXISTS idx_history_time
+    ON download_history(created_at);
+
 CREATE TABLE IF NOT EXISTS cache_files (
     content_key TEXT PRIMARY KEY,
     path TEXT NOT NULL,
@@ -745,6 +748,31 @@ class Database:
                 (cutoff, limit),
             ).fetchall()
             return [dict(r) for r in rows]
+
+    def chart_window(self, kind, start, end, limit=50):
+        """Ranked songs or artists downloaded in [start, end), with a stable key."""
+        if kind == "artists":
+            sql = """SELECT LOWER(TRIM(artist)) AS chart_key, NULL AS title,
+                            MAX(artist) AS artist, COUNT(*) AS cnt
+                     FROM download_history
+                     WHERE created_at >= ? AND created_at < ?
+                       AND artist IS NOT NULL AND TRIM(artist) != ''
+                     GROUP BY LOWER(TRIM(artist))
+                     ORDER BY cnt DESC, MAX(created_at) DESC
+                     LIMIT ?"""
+        else:
+            sql = """SELECT LOWER(TRIM(title)) || '|' || LOWER(TRIM(COALESCE(artist, '')))
+                              AS chart_key,
+                            MAX(title) AS title, MAX(artist) AS artist, COUNT(*) AS cnt
+                     FROM download_history
+                     WHERE created_at >= ? AND created_at < ?
+                       AND title IS NOT NULL AND TRIM(title) != ''
+                     GROUP BY LOWER(TRIM(title)), LOWER(TRIM(COALESCE(artist, '')))
+                     ORDER BY cnt DESC, MAX(created_at) DESC
+                     LIMIT ?"""
+        with self._conn() as conn:
+            rows = conn.execute(sql, (start, end, limit)).fetchall()
+        return [dict(r, rank=i) for i, r in enumerate(rows, 1)]
 
     # --- Cache index ---
 

@@ -333,12 +333,26 @@ async def remove_liked(content_key: str, user=Depends(get_current_user)):
 
 
 @app.get("/top")
-async def top(period: str = "week", limit: int = Query(default=20, ge=1), user=Depends(get_current_user)):
+async def top(
+    period: str = "week",
+    kind: Literal["songs", "artists"] = "songs",
+    limit: int = Query(default=20, ge=1),
+    user=Depends(get_current_user),
+):
+    import charts
+
     _touch(user)
-    if period not in ("day", "week", "all"):
+    if period not in charts.PERIODS:
         period = "week"
-    rows = get_db().get_top_songs(period=period, limit=min(limit, 50))
-    return {"period": period, "items": rows}
+    rows = charts.get_chart(get_db(), kind, period, limit=min(limit, 50))
+    items = [
+        {k: r.get(k) for k in (
+            "rank", "title", "artist", "cnt", "previous_rank",
+            "movement", "delta", "peak", "weeks",
+        )}
+        for r in rows
+    ]
+    return {"period": period, "kind": kind, "items": items}
 
 
 @app.post("/discover")

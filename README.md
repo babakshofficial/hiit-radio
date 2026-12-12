@@ -17,7 +17,7 @@ The user interface is in **Persian (Farsi)**. Admin tooling and this documentati
 - Inline mode — search from any chat (`@YourBot song name`)
 - Download history — `/history` with one-tap re-download buttons
 - Favorites — ❤️ button after download; browse with `/liked`
-- Charts — `/top` (`day` / `week` / `all`) from bot download stats
+- Charts — `/top` (`day` / `week` / `all`, songs or artists) from bot download stats, with movement vs. the previous period (▲▼, 🆕 new, 🔁 re-entry) and, on the weekly chart, peak position and weeks on chart; tap an artist to open their page
 - Recommendations — “More by artist”, “Similar songs”, and lyrics after each track
 - Discovery — `/discover` personalized picks via LLM from your download history
 - Cancel — `/cancel` stops every background job the user has running (downloads, playlists, LLM calls)
@@ -181,7 +181,7 @@ Restart after `.env` or cookie changes: `sudo systemctl restart hiit-radio`.
 | `/premium` | View tier/quota and buy day-pass or premium with Stars |
 | `/invite` | Personal invite link (3 verified joins = +10 today) |
 | `/liked` | Saved favorites |
-| `/top` | Charts |
+| `/top` | Charts (`/top artists`, `/top day`, `/top all`; toggle buttons under the chart) |
 | `/aboutme` | About the bot and developer (Persian) |
 | `/cancel` | Stop any background job |
 

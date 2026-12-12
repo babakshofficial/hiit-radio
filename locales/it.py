@@ -250,6 +250,11 @@ STRINGS = {
     # --- top ---
     "top_header": "🏆 I più popolari ({period}):\n",
     "top_empty": "Per questo periodo non ci sono ancora statistiche.",
+    "top_artists_header": "🎤 Artisti più popolari ({period}):\n",
+    "chart_stats": "· picco #{peak} · {weeks} sett.",
+    "chart_legend": "▲▼ variazione rispetto al periodo precedente · 🆕 nuova entrata",
+    "chart_tab_songs": "🎵 Brani",
+    "chart_tab_artists": "🎤 Artisti",
     "top_period_day": "24 ore",
     "top_period_week": "settimana",
     "top_period_all": "sempre",

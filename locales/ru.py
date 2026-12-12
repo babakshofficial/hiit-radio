@@ -245,6 +245,11 @@ STRINGS = {
     # --- top ---
     "top_header": "🏆 Самое популярное ({period}):\n",
     "top_empty": "Для этого периода статистики пока нет.",
+    "top_artists_header": "🎤 Топ исполнителей ({period}):\n",
+    "chart_stats": "· пик #{peak} · недель: {weeks}",
+    "chart_legend": "▲▼ изменение к прошлому периоду · 🆕 новинка",
+    "chart_tab_songs": "🎵 Песни",
+    "chart_tab_artists": "🎤 Исполнители",
     "top_period_day": "24 часа",
     "top_period_week": "неделя",
     "top_period_all": "всё время",

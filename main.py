@@ -102,6 +102,7 @@ import error_report
 import support_chat
 import admin_wizard
 import changelog
+import charts
 import user_submissions
 import bot_commands
 
@@ -1501,28 +1502,32 @@ async def liked_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
-async def top_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not await ensure_access(update, context):
-        return
-    await _touch_user(update)
-    message = update.effective_message
-    period = "week"
-    if context.args:
-        arg = (context.args[0] or "").strip().lower()
-        if arg in ("day", "week", "all"):
-            period = arg
-    songs = user_manager.database.get_top_songs(period=period, limit=10)
-    if not songs:
-        await message.reply_text(msg.top_empty(), reply_markup=_back_button())
-        return
-    lines = [msg.top_header(msg.top_period_label(period))]
+def _chart_view(context, kind="songs", period="week"):
+    """Text and keyboard for a chart; remembers rows for toppick/topart buttons."""
+    kind = kind if kind in charts.KINDS else "songs"
+    period = period if period in charts.PERIODS else "week"
+    rows = charts.get_chart(user_manager.database, kind, period, limit=10)
+    header_key = "top_artists_header" if kind == "artists" else "top_header"
+    lines = [msg.t(header_key, period=msg.top_period_label(period))]
     buttons = []
     context.user_data["top_cache"] = {}
-    for i, row in enumerate(songs, 1):
+    context.user_data["top_artist_cache"] = {}
+    if not rows:
+        lines = [msg.top_empty()]
+    for row in rows:
+        i = row["rank"]
         title = row.get("title") or msg.UNKNOWN
         artist = row.get("artist") or msg.UNKNOWN
-        cnt = row.get("cnt") or 0
-        lines.append(f"{i}. {title} — {artist} ({cnt})")
+        mark = charts.movement_mark(row)
+        name = artist if kind == "artists" else f"{title} — {artist}"
+        line = f"{i}. {mark} {name} ({row.get('cnt') or 0})" if mark else f"{i}. {name} ({row.get('cnt') or 0})"
+        if row.get("weeks") and row["weeks"] > 1:
+            line += " " + msg.t("chart_stats", peak=row["peak"], weeks=row["weeks"])
+        lines.append(line)
+        if kind == "artists":
+            context.user_data["top_artist_cache"][str(i)] = row.get("artist") or ""
+            buttons.append([InlineKeyboardButton(f"{i}. {artist}"[:60], callback_data=f"topart:{i}")])
+            continue
         meta = TrackMetadata()
         meta.title = title
         meta.artist = artist if artist != msg.UNKNOWN else ""
@@ -1530,16 +1535,39 @@ async def top_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         meta.type = "top"
         context.user_data["top_cache"][str(i)] = meta
         buttons.append([
-            InlineKeyboardButton(
-                msg.btn_download(title, i),
-                callback_data=f"toppick:{i}",
-            )
+            InlineKeyboardButton(msg.btn_download(title, i), callback_data=f"toppick:{i}"),
         ])
+    if rows and period != "all":
+        lines.append("")
+        lines.append(msg.t("chart_legend"))
+
+    def tab(label, k, p, on):
+        return InlineKeyboardButton(f"✅ {label}" if on else label, callback_data=f"top:{k}:{p}")
+
+    buttons.append([
+        tab(msg.t("chart_tab_songs"), "songs", period, kind == "songs"),
+        tab(msg.t("chart_tab_artists"), "artists", period, kind == "artists"),
+    ])
+    buttons.append([
+        tab(msg.top_period_label(p), kind, p, p == period) for p in charts.PERIODS
+    ])
     buttons.append(_back_row())
-    await message.reply_text(
-        "\n".join(lines),
-        reply_markup=InlineKeyboardMarkup(buttons),
-    )
+    return "\n".join(lines), InlineKeyboardMarkup(buttons)
+
+
+async def top_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await ensure_access(update, context):
+        return
+    await _touch_user(update)
+    period, kind = "week", "songs"
+    for arg in context.args or []:
+        arg = (arg or "").strip().lower()
+        if arg in charts.PERIODS:
+            period = arg
+        elif arg in charts.KINDS or arg == "artist":
+            kind = "artists" if arg.startswith("artist") else "songs"
+    text, markup = _chart_view(context, kind, period)
+    await update.effective_message.reply_text(text, reply_markup=markup)
 
 
 async def discover_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -2073,25 +2101,27 @@ async def artist_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await prompt_for_input(update.effective_message, context, "artist")
         return
     clear_await_input(context)
-    status = await update.message.reply_text(msg.searching())
+    await _open_artist_by_name(
+        update.effective_message, query, context, update.effective_user.id,
+    )
+
+
+async def _open_artist_by_name(message, query, context, user_id):
+    """Search artists by name: one hit opens the page, several show a picker."""
+    status = await message.reply_text(msg.searching())
     hits = await catalog.search_all(query, limit=8, db=user_manager.database)
     artists = [h for h in hits if h.kind == "artist"]
-    await status.delete()
+    try:
+        await status.delete()
+    except Exception:
+        pass
     if not artists:
-        await update.message.reply_text(
-            msg.artist_not_found(query), reply_markup=_back_button(),
-        )
+        await message.reply_text(msg.artist_not_found(query), reply_markup=_back_button())
         return
     if len(artists) == 1:
-        await _show_artist_page(
-            update.effective_message, artists[0].id, context,
-            user_id=update.effective_user.id,
-        )
+        await _show_artist_page(message, artists[0].id, context, user_id=user_id)
         return
-    await _show_artist_search_picker(
-        update.message, query, artists, context,
-        user_id=update.effective_user.id,
-    )
+    await _show_artist_search_picker(message, query, artists, context, user_id=user_id)
 
 
 async def follow_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -3211,6 +3241,24 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await query.message.reply_text(msg.pick_expired(), reply_markup=_back_button())
             return
         await _download_and_send(query.message, update.effective_user, meta, context)
+        return
+
+    if data.startswith("top:"):
+        _, kind, period = (data.split(":") + ["", ""])[:3]
+        text, markup = _chart_view(context, kind, period)
+        try:
+            await query.edit_message_text(text, reply_markup=markup)
+        except Exception as e:
+            if "not modified" not in str(e).lower():
+                await query.message.reply_text(text, reply_markup=markup)
+        return
+
+    if data.startswith("topart:"):
+        name = context.user_data.get("top_artist_cache", {}).get(data.split(":", 1)[1])
+        if not name:
+            await query.message.reply_text(msg.pick_expired_short(), reply_markup=_back_button())
+            return
+        await _open_artist_by_name(query.message, name, context, update.effective_user.id)
         return
 
     if data.startswith("toppick:"):
