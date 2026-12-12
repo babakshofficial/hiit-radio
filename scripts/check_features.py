@@ -780,11 +780,83 @@ def check_paysupport_needs_no_channel_and_reaches_admin():
         bot_main.error_report.submit_and_notify = real_submit
 
 
+def _fake_deezer_browse(path, **params):
+    if path == "/genre":
+        return {"data": [{"id": 0, "name": "All"}, {"id": 132, "name": "Pop"},
+                         {"id": 95, "name": "Kids"}, {"id": 106, "name": "Electro"}]}
+    if path == "/chart/132/tracks":
+        return {"data": [
+            {"id": 1, "title": "Pop One", "artist": {"name": "Singer"}, "duration": 200},
+            {"id": 2, "title": "Pop Two", "artist": {"name": "Band"}, "duration": 180},
+        ]}
+    raise bot_main.catalog.CatalogError("down")
+
+
+def check_genre_browse_flow():
+    import browse
+    browse._cache.clear()
+    real = browse.catalog._deezer_get
+    browse.catalog._deezer_get = _fake_deezer_browse
+    sent, collections = [], []
+
+    async def fake_send(message, user, meta, context, *a, **k):
+        sent.append(meta)
+
+    async def fake_process(update, context, tracks, name, *a, **k):
+        collections.append((name, [t.title for t in tracks]))
+
+    real_send, real_process = bot_main._download_and_send, bot_main.process_playlist
+    bot_main._download_and_send, bot_main.process_playlist = fake_send, fake_process
+    try:
+        context = _context()
+        _, edits = _press("brw:list", context)
+        assert edits, "genre list edits in place"
+        text, markup = asyncio.run(browse.genres_view(lambda: []))
+        assert [b.callback_data for b in buttons(markup)] == ["brw:g:132", "brw:g:106"], \
+            "All and Kids are hidden"
+
+        _, edits = _press("brw:g:132", context)
+        assert "Pop One — Singer" in edits[0] and "Pop Two — Band" in edits[0]
+        _press("brw:t:2", context)
+        assert [m.title for m in sent] == ["Pop Two"]
+        sent[0].title = "changed by the download flow"
+        assert browse.picked_track(context, "2").title == "Pop Two", "shared chart is not mutated"
+
+        _press("brw:all:132", context)
+        assert collections and collections[0][1] == ["Pop One", "Pop Two"]
+
+        # A failing chart shows a message instead of an empty list.
+        _, edits = _press("brw:g:106", context)
+        assert "Electro" in edits[0]
+        message, _ = _press("brw:t:9", context)
+        assert message.replies, "a stale pick says so"
+    finally:
+        browse.catalog._deezer_get = real
+        bot_main._download_and_send, bot_main.process_playlist = real_send, real_process
+        browse._cache.clear()
+
+
+def check_genre_list_falls_back_when_deezer_is_down():
+    import browse
+    browse._cache.clear()
+    real = browse.catalog._deezer_get
+
+    def down(path, **params):
+        raise bot_main.catalog.CatalogError("down")
+
+    browse.catalog._deezer_get = down
+    try:
+        assert asyncio.run(browse.genres()) == browse.FALLBACK_GENRES
+    finally:
+        browse.catalog._deezer_get = real
+        browse._cache.clear()
+
+
 def check_new_commands_and_handlers_are_listed():
     import bot_commands
     public = dict(bot_commands.PUBLIC_COMMANDS)
     admin = dict(bot_commands.ADMIN_COMMANDS)
-    for name in ("mix", "gift", "terms", "paysupport"):
+    for name in ("mix", "gift", "terms", "paysupport", "browse"):
         assert name in public and name not in admin
     for name in ("refund", "payments"):
         assert name in admin and name not in public

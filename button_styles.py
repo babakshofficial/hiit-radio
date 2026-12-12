@@ -46,6 +46,8 @@ RULES = [
     ("artistpick:album:*", None),
     ("artistpick:track:*", None),
     ("lang:*", None),
+    ("brw:t:*", None),
+    ("brw:all:*", SUCCESS),
     ("qual:*", None),
     # Positive / confirm / money -> green
     ("pay:*", SUCCESS),

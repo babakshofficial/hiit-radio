@@ -19,6 +19,7 @@ The user interface is in **Persian (Farsi)**. Admin tooling and this documentati
 - Favorites — ❤️ button after download; browse with `/liked`
 - Charts — `/top` (`day` / `week` / `all`) from bot download stats
 - Recommendations — “More by artist”, “Similar songs”, and lyrics after each track
+- Browse by genre — `/browse` shows Deezer's genres; each opens its current top 10 with per-track download and "Download all" (global genres only — Deezer has no Persian genre)
 - Discovery — `/discover` personalized picks via LLM from your download history
 - Cancel — `/cancel` stops every background job the user has running (downloads, playlists, LLM calls)
 - Rate limiting — daily per-tier quotas (free 10, premium 100, unlimited)
@@ -177,6 +178,7 @@ Restart after `.env` or cookie changes: `sudo systemctl restart hiit-radio`.
 | `/start` | Welcome message and quick guide |
 | `/help` | Usage, inline mode, rate limits |
 | `/history` | Recent downloads with re-download buttons |
+| `/browse` | Browse Deezer genre charts |
 | `/discover` | Personalized song recommendations (LLM + download history) |
 | `/premium` | View tier/quota and buy day-pass or premium with Stars |
 | `/invite` | Personal invite link (3 verified joins = +10 today) |

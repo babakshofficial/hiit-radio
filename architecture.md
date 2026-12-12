@@ -23,6 +23,7 @@ Set `MENU_BUTTON_MODE=commands` (default) or `webapp` with HTTPS `WEBAPP_URL`.
 - **Users:** language, commands_lang, quota, subscriptions, favorites, follows.
 - **Cache:** file paths + optional `telegram_file_id`.
 - **Community:** `user_music_submissions` → approved tracks in catalog search.
+- **Genre browse:** `browse.py` reads Deezer `/genre` (cached 24h, built-in fallback list) and `/chart/{id}/tracks` (cached 1h); picks are copied before download so the shared cache isn't mutated. `brw:*` callbacks; "Download all" uses `process_playlist`.
 - **Changelog:** pending file + `changelog_entries` for skipped broadcasts.
 
 ## Localization
