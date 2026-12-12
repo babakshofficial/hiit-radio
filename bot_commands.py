@@ -24,6 +24,7 @@ PUBLIC_COMMANDS = (
     ("top", "cmd_top"),
     ("new", "cmd_new"),
     ("discover", "cmd_discover"),
+    ("browse", "cmd_browse"),
     ("quality", "cmd_quality"),
     ("mix", "cmd_mix"),
     ("premium", "cmd_premium"),

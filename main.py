@@ -102,6 +102,7 @@ import error_report
 import support_chat
 import admin_wizard
 import changelog
+import browse
 import new_releases
 import social_proof
 import charts
@@ -729,6 +730,9 @@ def _start_menu_keyboard(user_id=None):
                 InlineKeyboardButton(msg.t("menu_quality"), callback_data="menu:quality"),
             ],
             [
+                InlineKeyboardButton(msg.t("menu_browse"), callback_data="menu:browse"),
+            ],
+            [
                 InlineKeyboardButton(msg.t("menu_history"), callback_data="menu:history"),
                 InlineKeyboardButton(msg.t("menu_liked"), callback_data="menu:liked"),
             ],
@@ -1104,6 +1108,56 @@ async def mix_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await _touch_user(update)
     text, keyboard = _mix_status(update.effective_user.id)
     await update.effective_message.reply_text(text, reply_markup=keyboard)
+
+
+async def browse_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await ensure_access(update, context):
+        return
+    await _touch_user(update)
+    text, markup = await browse.genres_view(_back_row)
+    await update.effective_message.reply_text(text, reply_markup=markup)
+
+
+async def _browse_callback(update, context, data):
+    query = update.callback_query
+    parts = data.split(":")
+    action = parts[1] if len(parts) > 1 else "list"
+    if action in ("list", "g"):
+        if action == "list":
+            text, markup = await browse.genres_view(_back_row)
+        else:
+            try:
+                genre_id = int(parts[2])
+            except (IndexError, ValueError):
+                return
+            text, markup = await browse.genre_view(context, genre_id)
+        try:
+            await query.edit_message_text(text, reply_markup=markup)
+        except Exception:
+            await query.message.reply_text(text, reply_markup=markup)
+        return
+    if action == "t":
+        meta = browse.picked_track(context, parts[2] if len(parts) > 2 else "")
+        if not meta:
+            await query.message.reply_text(msg.pick_expired_short(), reply_markup=_back_button())
+            return
+        await _download_and_send(query.message, update.effective_user, meta, context)
+        return
+    if action == "all":
+        try:
+            genre_id = int(parts[2])
+        except (IndexError, ValueError):
+            return
+        tracks = await browse.all_tracks(genre_id)
+        if not tracks:
+            await query.message.reply_text(msg.pick_expired_short(), reply_markup=_back_button())
+            return
+        if await _reject_if_busy(query.message, context):
+            return
+        name = msg.t("browse_genre_header", genre=await browse.genre_name(genre_id))
+        await process_playlist(
+            update, context, tracks, name, orchestrator, user_manager, admin_logger,
+        )
 
 
 async def new_releases_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -2562,6 +2616,8 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await context.bot.send_message(
                 chat_id, msg.t("prompt_support"), reply_markup=_back_button(),
             )
+        elif action == "browse":
+            await browse_command(update, context)
         elif action == "playlists":
             await user_playlists.show_list(_ChatReply(context.bot, chat_id), user.id)
         elif action == "mix":
@@ -3258,6 +3314,10 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await query.message.reply_text(
                 msg.not_following(), reply_markup=_back_button(),
             )
+        return
+
+    if data.startswith(f"{browse.PREFIX}:"):
+        await _browse_callback(update, context, data)
         return
 
     if data.startswith("newrel:"):
@@ -5076,6 +5136,7 @@ def main():
     application.add_handler(CommandHandler("premium", premium_command))
     application.add_handler(CommandHandler("gift", gift_command))
     application.add_handler(CommandHandler("mix", mix_command))
+    application.add_handler(CommandHandler("browse", browse_command))
     application.add_handler(CommandHandler("new", new_releases_command))
     application.add_handler(CommandHandler("terms", terms_command))
     application.add_handler(CommandHandler("paysupport", paysupport_command))

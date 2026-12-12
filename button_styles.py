@@ -50,6 +50,8 @@ RULES = [
     ("artistpick:album:*", None),
     ("artistpick:track:*", None),
     ("lang:*", None),
+    ("brw:t:*", None),
+    ("brw:all:*", SUCCESS),
     ("upl:up:*", None),
     ("upl:dn:*", None),
     ("upl:rm:*", None),

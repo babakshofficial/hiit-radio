@@ -23,6 +23,7 @@ Set `MENU_BUTTON_MODE=commands` (default) or `webapp` with HTTPS `WEBAPP_URL`.
 - **Users:** language, commands_lang, quota, subscriptions, favorites, follows.
 - **Cache:** file paths + optional `telegram_file_id`.
 - **Community:** `user_music_submissions` → approved tracks in catalog search.
+- **Genre browse:** `browse.py` reads Deezer `/genre` (cached 24h, built-in fallback list) and `/chart/{id}/tracks` (cached 1h); picks are copied before download so the shared cache isn't mutated. `brw:*` callbacks; "Download all" uses `process_playlist`.
 - **New releases feed:** `new_releases.refresh` (daily job, or in the background when `/new` finds it stale) asks Deezer for the latest albums of followed artists plus the week's top 20 chart artists (matched by exact name) and stores the last 14 days in `release_feed`. `/new` only reads that table.
 - **Track captions:** `social_proof.track_caption` counts `favorites` (by `content_key`) and `download_history` (case/space-insensitive title + artist) for the audio caption; failures return no caption so delivery never blocks.
 - **Charts:** `charts.py` ranks `download_history` in non-overlapping rolling windows (24h or 7 days) stepping back from now: window 1 gives `previous_rank`, up to 12 weekly windows give peak and weeks on chart. No snapshots or jobs; results are cached 10 minutes in memory. Served by `/top` in the bot and `GET /top?kind=songs|artists` in the API.
