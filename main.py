@@ -2192,30 +2192,44 @@ async def following_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await _show_following_list(update.message, update.effective_user.id, context)
 
 
-async def _show_following_list(message, user_id, context, reply_markup_extra=None):
+def _following_view(user_id):
+    """Text and keyboard for /following, or (None, None) when following nobody."""
     rows = user_manager.list_followed_artists(user_id)
     if not rows:
-        await message.reply_text(msg.not_following(), reply_markup=_back_button())
-        return
+        return None, None
     lines = [msg.following_header()]
     buttons = []
     for r in rows:
-        lines.append(f"• {r['artist_name']}")
+        muted = bool(r.get("alerts_muted"))
+        lines.append(f"• {r['artist_name']}{' 🔕' if muted else ''}")
         safe_name = (r["artist_name"] or "")[:20]
+        artist_id = r["deezer_artist_id"]
         buttons.append([
             InlineKeyboardButton(
                 msg.btn_unfollow(safe_name),
-                callback_data=f"unfollow:{r['deezer_artist_id']}",
+                callback_data=f"unfollow:{artist_id}",
             ),
             InlineKeyboardButton(
                 f"🎙 {safe_name}",
-                callback_data=f"artistpick:profile:follow:{r['deezer_artist_id']}",
+                callback_data=f"artistpick:profile:follow:{artist_id}",
+            ),
+            InlineKeyboardButton(
+                "🔕" if muted else "🔔",
+                callback_data=f"{'funmute' if muted else 'fmute'}:{artist_id}:list",
             ),
         ])
+    lines.append("")
+    lines.append(msg.t("following_alerts_legend"))
     _append_back(buttons)
-    await message.reply_text(
-        "\n".join(lines), reply_markup=InlineKeyboardMarkup(buttons),
-    )
+    return "\n".join(lines), InlineKeyboardMarkup(buttons)
+
+
+async def _show_following_list(message, user_id, context, reply_markup_extra=None):
+    text, markup = _following_view(user_id)
+    if text is None:
+        await message.reply_text(msg.not_following(), reply_markup=_back_button())
+        return
+    await message.reply_text(text, reply_markup=markup)
 
 
 def _store_audio_file_id(metadata, platform, msg):
@@ -3139,6 +3153,30 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await query.message.reply_text(
                 msg.already_following(artist_name), reply_markup=_back_button(),
             )
+        return
+
+    if data.startswith("fmute:") or data.startswith("funmute:"):
+        action, artist_id, *where = data.split(":")
+        user_id = update.effective_user.id
+        muted = action == "fmute"
+        name = next(
+            (r["artist_name"] for r in user_manager.list_followed_artists(user_id)
+             if r["deezer_artist_id"] == artist_id),
+            None,
+        )
+        if name is None or not user_manager.database.set_artist_alerts_muted(user_id, artist_id, muted):
+            await query.message.reply_text(msg.not_following(), reply_markup=_back_button())
+            return
+        if where and where[0] == "list":
+            text, markup = _following_view(user_id)
+            try:
+                await query.edit_message_text(text, reply_markup=markup)
+                return
+            except Exception:
+                pass
+        await query.message.reply_text(msg.t(
+            "artist_alerts_muted" if muted else "artist_alerts_unmuted", name=name,
+        ))
         return
 
     if data.startswith("unfollow:"):

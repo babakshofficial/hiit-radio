@@ -53,6 +53,8 @@ RULES = [
     ("upl:rm:*", None),
     ("upl:e:*", None),
     ("upl:v:*", None),
+    ("fmute:*", None),
+    ("funmute:*", None),
     ("qual:*", None),
     # Positive / confirm / money -> green
     ("pay:*", SUCCESS),
