@@ -14,7 +14,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
 import messages as msg
 from locales import DEFAULT_LANG, SUPPORTED, normalize_lang
-from llm_service import generate_changelog, is_configured
+from llm_service import generate_changelog, is_configured, summarize_changelog_notes
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +23,7 @@ PENDING_PATH = Path(os.getenv("CHANGELOG_PENDING_PATH", str(_ROOT / "CHANGELOG_P
 ARCHIVE_PATH = Path(os.getenv("CHANGELOG_ARCHIVE_PATH", str(_ROOT / "CHANGELOG_ARCHIVE.md")))
 _PREVIEW_LIMIT = 1200
 _REVIEW_KEY = "changelog_review"
+_MERGE_KEY = "changelog_merge"
 
 _user_manager = None
 _log_broadcast = None
@@ -172,6 +173,10 @@ def _entry_state(review: dict) -> tuple[str, list[str]] | None:
 
 def _sync_entry(review: dict) -> None:
     """Persist skipped / partial / broadcast state of a review in the database."""
+    if review.get("merged"):
+        # A merged summary resolves its source entries in _maybe_finish_review;
+        # recording it as a new entry would duplicate them.
+        return
     db = _db()
     if db is None:
         return
@@ -533,8 +538,13 @@ async def _maybe_finish_review(bot, context, review: dict, admin_user=None) -> b
         elif st == "skipped":
             skipped_langs += 1
 
-    _sync_entry(review)
-    if not (review.get("entry_langs") is not None and sent_langs == 0):
+    merged = review.get("merged")
+    if merged:
+        if sent_langs:
+            _resolve_merged_sources(notes, merged)
+    else:
+        _sync_entry(review)
+    if not merged and not (review.get("entry_langs") is not None and sent_langs == 0):
         archive_and_clear(
             notes,
             reason="manual" if review.get("manual") else "sent",
@@ -566,6 +576,52 @@ async def _maybe_finish_review(bot, context, review: dict, admin_user=None) -> b
     return True
 
 
+def _resolve_merged_sources(summary: str, merged: dict) -> None:
+    """After a merged summary was broadcast, retire the notes it replaced."""
+    db = _db()
+    now = time.time()
+    for entry_id in merged.get("entry_ids") or []:
+        if db is None:
+            break
+        try:
+            entry = db.get_changelog_entry(entry_id)
+            if entry and entry.get("status") in ("skipped", "partial"):
+                db.update_changelog_entry(
+                    entry_id, status="broadcast", skipped_langs=[], broadcast_at=now,
+                )
+        except Exception:
+            logger.exception("Could not mark merged changelog #%s as sent", entry_id)
+    pending = merged.get("pending") or ""
+    # Clear the pending file only if it still holds the notes that were merged.
+    if pending and read_pending() == pending:
+        archive_and_clear(pending, reason="merged")
+    archive_and_clear(summary, reason="merged summary", clear_pending=False)
+
+
+def _merge_sources() -> tuple[list[str], list[int], str]:
+    """Return (note sections oldest first, skipped entry ids, pending notes)."""
+    sections: list[str] = []
+    ids: list[int] = []
+    db = _db()
+    if db is not None:
+        try:
+            entries, _total, _pages = db.list_changelog_entries(
+                ("skipped", "partial"), page=0, per_page=500,
+            )
+        except Exception:
+            logger.exception("Could not list skipped changelogs")
+            entries = []
+        for e in reversed(entries):  # DB lists newest first
+            notes = (e.get("notes") or "").strip()
+            if notes:
+                sections.append(notes)
+                ids.append(int(e["id"]))
+    pending = read_pending()
+    if pending:
+        sections.append(pending)
+    return sections, ids, pending
+
+
 async def _post_lang_cards(bot, chat_id: int, review: dict) -> None:
     for lang in _active_langs(review["counts"]):
         text, markup = _render_lang_card(lang, review)
@@ -586,6 +642,7 @@ async def _start_review(
     manual: bool = False,
     only_langs: list[str] | None = None,
     entry_id: int | None = None,
+    merged: dict | None = None,
 ) -> str | None:
     """Generate per-language previews. Returns error key or None on success."""
     global _busy
@@ -630,6 +687,8 @@ async def _start_review(
             review["entry_id"] = entry_id
             review["entry_langs"] = sorted(active)
             review["entry_whole"] = not only_langs
+        if merged:
+            review["merged"] = merged
         _set_review(context, review)
 
         token = _admin_lang_token()
@@ -1037,6 +1096,13 @@ async def _show_skipped_list(query, bot, chat_id: int, page: int = 0) -> None:
             nav.append(InlineKeyboardButton("▶️", callback_data=f"changelog:skipped:{page + 1}"))
         if nav:
             rows.append(nav)
+        if is_configured():
+            merge_count = total + (1 if has_pending() else 0)
+            if merge_count > 1:
+                rows.append([InlineKeyboardButton(
+                    msg.changelog_btn_summarize_all(merge_count),
+                    callback_data="changelog:sumall",
+                )])
         rows.append(back)
         await _edit_or_send(
             query, bot, chat_id, "\n".join(lines), InlineKeyboardMarkup(rows),
@@ -1154,6 +1220,109 @@ async def _handle_skipped_callback(query, context, user, parts: list[str]) -> No
     await _edit_or_send(query, bot, user.id, text)
 
 
+async def _handle_summarize_all(query, context, user) -> None:
+    """``changelog:sumall`` — LLM-merge every skipped/partial entry + pending notes."""
+    global _busy
+    bot = context.bot
+    back = InlineKeyboardMarkup([[InlineKeyboardButton(
+        msg.changelog_btn_skipped_back(), callback_data="changelog:skipped:0",
+    )]])
+    token = _admin_lang_token()
+    try:
+        try:
+            await query.answer()
+        except Exception:
+            pass
+        if not is_configured():
+            await _edit_or_send(query, bot, user.id, msg.changelog_llm_unavailable(), back)
+            return
+        sections, ids, pending = _merge_sources()
+        if not sections:
+            await _edit_or_send(query, bot, user.id, msg.changelog_skipped_empty(), back)
+            return
+        async with _lock:
+            if _busy:
+                await _edit_or_send(query, bot, user.id, msg.changelog_busy(), back)
+                return
+            _busy = True
+        try:
+            await _edit_or_send(
+                query, bot, user.id, msg.changelog_summarizing(len(sections)),
+            )
+            summary = await summarize_changelog_notes(sections)
+        finally:
+            _busy = False
+        if not summary:
+            await _edit_or_send(query, bot, user.id, msg.changelog_summary_failed(), back)
+            return
+        context.user_data[_MERGE_KEY] = {
+            "notes": summary,
+            "entry_ids": ids,
+            "pending": pending,
+            "ts": time.time(),
+        }
+        text = msg.changelog_summary_ready(len(sections), _preview(summary))
+        markup = InlineKeyboardMarkup([
+            [InlineKeyboardButton(
+                msg.changelog_btn_summary_send(), callback_data="changelog:sumsend",
+            )],
+            [InlineKeyboardButton(
+                msg.changelog_btn_skipped_back(), callback_data="changelog:skipped:0",
+            )],
+        ])
+        await _edit_or_send(query, bot, user.id, text, markup)
+    finally:
+        msg.reset_lang(token)
+
+
+async def _handle_summary_send(query, context, user) -> None:
+    """``changelog:sumsend`` — start the per-language review of the merged summary."""
+    bot = context.bot
+    merge = context.user_data.pop(_MERGE_KEY, None)
+    token = _admin_lang_token()
+    try:
+        try:
+            await query.answer()
+        except Exception:
+            pass
+        if not isinstance(merge, dict) or not merge.get("notes"):
+            await _edit_or_send(
+                query, bot, user.id, msg.changelog_summary_expired(),
+                InlineKeyboardMarkup([[InlineKeyboardButton(
+                    msg.changelog_btn_skipped_back(), callback_data="changelog:skipped:0",
+                )]]),
+            )
+            return
+        try:
+            await query.edit_message_text(msg.changelog_generating())
+        except Exception:
+            pass
+    finally:
+        msg.reset_lang(token)
+
+    _clear_review(context)
+    err = await _start_review(
+        bot, context, user, query,
+        notes=merge["notes"],
+        manual=True,
+        merged={"entry_ids": merge.get("entry_ids") or [], "pending": merge.get("pending") or ""},
+    )
+    if err is None:
+        return
+    # Keep the summary so the admin can retry without another LLM call.
+    context.user_data[_MERGE_KEY] = merge
+    token = _admin_lang_token()
+    try:
+        text = {
+            "busy": msg.changelog_busy(),
+            "empty": msg.changelog_empty(),
+            "llm_unavailable": msg.changelog_llm_unavailable(),
+        }.get(err, msg.changelog_empty())
+    finally:
+        msg.reset_lang(token)
+    await _edit_or_send(query, bot, user.id, text)
+
+
 async def handle_callback(update, context) -> bool:
     """Handle changelog admin callbacks."""
     query = update.callback_query
@@ -1185,6 +1354,12 @@ async def handle_callback(update, context) -> bool:
     action = parts[1] if len(parts) > 1 else ""
     if action in ("skipped", "sk"):
         await _handle_skipped_callback(query, context, user, parts)
+        return True
+    if action == "sumall":
+        await _handle_summarize_all(query, context, user)
+        return True
+    if action == "sumsend":
+        await _handle_summary_send(query, context, user)
         return True
     if action == "menu":
         try:

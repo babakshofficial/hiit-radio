@@ -518,3 +518,34 @@ async def generate_changelog(notes, lang):
         f"Write the user-facing update in {lang_name}."
     )
     return await _chat_text(system_prompt, user_prompt, temperature=0.4)
+
+
+async def summarize_changelog_notes(sections):
+    """Merge several batches of changelog notes into one deduplicated set.
+
+    ``sections`` is a list of note texts (oldest first). Returns English
+    developer-style notes (bullets) or ``None`` on failure. The result feeds
+    ``generate_changelog`` for per-language review.
+    """
+    parts = [(s or "").strip() for s in (sections or [])]
+    parts = [p for p in parts if p]
+    if not parts:
+        return None
+    joined = "\n\n".join(
+        f"--- Batch {i} ---\n{text}" for i, text in enumerate(parts, 1)
+    )
+    system_prompt = (
+        "You consolidate release notes for a Telegram music download bot called "
+        "HiiT Radio. You receive several batches of changelog notes that were never "
+        "sent to users. Merge them into ONE concise list of user-facing changes, "
+        "written in English as short bullet lines starting with '- '. "
+        "Combine duplicates and items that describe the same feature; when a later "
+        "batch changes or fixes an earlier item, keep only the final state. "
+        "Drop purely internal items (refactors, CI, tests, admin-only tooling) unless "
+        "users would notice them. Order the most important changes first. "
+        "Do not invent features that are not in the notes. "
+        "Do not use markdown code fences, headings or a title. "
+        "Keep it under 1500 characters."
+    )
+    user_prompt = f"Changelog batches (oldest first):\n\n{joined}"
+    return await _chat_text(system_prompt, user_prompt, temperature=0.3)

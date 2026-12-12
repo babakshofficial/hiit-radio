@@ -59,6 +59,7 @@ RULES = [
     ("changelog:send", SUCCESS),
     ("changelog:lang:send:*", SUCCESS),
     ("changelog:sk:send:*", SUCCESS),
+    ("changelog:sumsend", SUCCESS),
     ("fav:add:*", SUCCESS),
     ("follow:*", SUCCESS),
     ("artistpick:profile:follow:*", SUCCESS),

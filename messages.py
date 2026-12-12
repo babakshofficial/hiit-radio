@@ -1056,6 +1056,30 @@ def changelog_skipped_detail(entry_id, date, status, langs, notes):
     )
 
 
+def changelog_btn_summarize_all(count):
+    return t("changelog_btn_summarize_all", count=count)
+
+
+def changelog_summarizing(count):
+    return t("changelog_summarizing", count=count)
+
+
+def changelog_summary_ready(count, notes):
+    return t("changelog_summary_ready", count=count, notes=notes)
+
+
+def changelog_btn_summary_send():
+    return t("changelog_btn_summary_send")
+
+
+def changelog_summary_failed():
+    return t("changelog_summary_failed")
+
+
+def changelog_summary_expired():
+    return t("changelog_summary_expired")
+
+
 def changelog_btn_skipped_send():
     return t("changelog_btn_skipped_send")
 
