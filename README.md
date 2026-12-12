@@ -17,7 +17,9 @@ The user interface is in **Persian (Farsi)**. Admin tooling and this documentati
 - Inline mode — search from any chat (`@YourBot song name`)
 - Download history — `/history` with one-tap re-download buttons
 - Favorites — ❤️ button after download; browse with `/liked`
-- Charts — `/top` (`day` / `week` / `all`) from bot download stats
+- Social proof — each delivered track's caption shows how many users favorited it and how often it was downloaded (`❤️ 12 · ⬇️ 1.3k`), once there is something to show
+- Playlists — `/playlists` to create named playlists; ➕ Playlist button under each track; reorder, rename, download all, and share a public link (`t.me/<bot>?start=pl_<token>`) that others can follow. Also in the web app (`/playlists`): create, rename, reorder, remove, public/private, copy share link, follow, per-track download. Limits: free 5 playlists × 50 tracks, premium 50 × 200 (`PLAYLIST_FREE_MAX`, `PLAYLIST_FREE_MAX_TRACKS`, `PLAYLIST_PREMIUM_MAX`, `PLAYLIST_PREMIUM_MAX_TRACKS`)
+- Charts — `/top` (`day` / `week` / `all`, songs or artists) from bot download stats, with movement vs. the previous period (▲▼, 🆕 new, 🔁 re-entry) and, on the weekly chart, peak position and weeks on chart; tap an artist to open their page
 - Recommendations — “More by artist”, “Similar songs”, and lyrics after each track
 - New releases — `/new` lists singles, EPs and albums from the last 14 days by artists anyone follows and this week's top chart artists (Deezer), with one-tap album download; refreshed daily in the background
 - Discovery — `/discover` personalized picks via LLM from your download history
@@ -25,6 +27,7 @@ The user interface is in **Persian (Farsi)**. Admin tooling and this documentati
 - Rate limiting — daily per-tier quotas (free 10, premium 100, unlimited)
 - Wrong version? — button under each track lists other versions; the first swap per track doesn't use quota
 - Song recognition — send a voice note, video note or video to identify the song
+- Follow artists — `/follow` for new-release alerts; `/following` lists them with a 🔔/🔕 toggle per artist, and every alert has a "Mute" button (muting keeps the follow)
 - Weekly mix — `/mix` opt-in message with personal picks and new releases from followed artists
 - Gift Premium — `/gift` buys a one-time link for a friend with Telegram Stars
 - Instant preview — if the full download takes more than a few seconds, a 30s voice note plays while you wait
@@ -183,7 +186,8 @@ Restart after `.env` or cookie changes: `sudo systemctl restart hiit-radio`.
 | `/invite` | Personal invite link (3 verified joins = +10 today) |
 | `/liked` | Saved favorites |
 | `/new` | New releases from followed and charting artists |
-| `/top` | Charts |
+| `/playlists` | Your playlists and the ones you follow |
+| `/top` | Charts (`/top artists`, `/top day`, `/top all`; toggle buttons under the chart) |
 | `/aboutme` | About the bot and developer (Persian) |
 | `/cancel` | Stop any background job |
 

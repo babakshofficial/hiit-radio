@@ -852,11 +852,344 @@ def check_new_command_refreshes_in_background_when_stale():
     assert message.replies, "the command answers right away"
 
 
+def check_track_social_proof_caption():
+    import social_proof
+    from cache_manager import content_key
+    db = fresh_db()
+    # Nothing yet: first download of a track shows no line.
+    assert social_proof.track_caption(db, "Song", "Band") is None
+    db.log_download("1", "Song", "Band", "youtube", None, None, None, False)
+    db.log_download("2", " song ", "BAND", "youtube", None, None, None, False)
+    db.log_download("3", "Other", "Band", "youtube", None, None, None, False)
+    for uid in ("1", "2"):
+        db.touch_user(uid)
+        db.add_favorite(uid, "Song", "Band", content_key=content_key("Song", "Band", ""))
+    # Two earlier downloads (case/space-insensitive) + the one being sent.
+    assert social_proof.track_caption(db, "Song", "Band") == "❤️ 2 · ⬇️ 3"
+    assert social_proof.track_caption(db, "Other", "Band") == "⬇️ 2"
+
+    class Broken:
+        def track_social_counts(self, *a):
+            raise RuntimeError("db down")
+
+    assert social_proof.track_caption(Broken(), "Song", "Band") is None, "never blocks delivery"
+    assert bot_main.msg.compact_count(1234) == "1.2k"
+    assert bot_main.msg.compact_count(999_950) == "1M"
+
+
+def check_sent_track_carries_social_caption():
+    db = bot_main.user_manager.database
+    for uid in ("5001", "5002"):
+        db.log_download(uid, "Caption Song", "Caption Band", "youtube", None, None, None, False)
+    sent = {}
+
+    class Msg:
+        async def reply_audio(self, audio, **kw):
+            sent.update(kw)
+
+    meta = SimpleNamespace(title="Caption Song", artist="Caption Band")
+    asyncio.run(bot_main._send_track_audio(Msg(), meta, "file-id", "youtube_cache_id"))
+    assert sent["caption"] == "⬇️ 3", sent
+
+
+def _log_at(db, ts, title, artist, n=1):
+    for _ in range(n):
+        db.log_download("9", title, artist, "youtube", None, None, None, False)
+    with db._conn() as conn:
+        conn.execute(
+            "UPDATE download_history SET created_at=? WHERE created_at > ?",
+            (ts, ts + 60),
+        )
+
+
+def check_chart_movement_new_and_history():
+    import charts
+    db = fresh_db()
+    now = time.time()
+    day = 86400
+    # Three non-overlapping 7-day windows, oldest first.
+    _log_at(db, now - 17 * day, "A", "X", 5)   # two weeks back: A #1, E #2
+    _log_at(db, now - 17 * day, "E", "V", 2)
+    _log_at(db, now - 10 * day, "A", "X", 5)   # last week: A, B, C
+    _log_at(db, now - 10 * day, "B", "Y", 3)
+    _log_at(db, now - 10 * day, "C", "Z", 1)
+    _log_at(db, now - 2 * day, "B", "Y", 6)    # this week: B, A, D, E, C
+    _log_at(db, now - 2 * day, "A", "X", 4)
+    _log_at(db, now - 2 * day, "D", "W", 3)
+    _log_at(db, now - 2 * day, "E", "V", 2)
+    _log_at(db, now - 2 * day, "C", "Z", 1)
+
+    rows = {r["title"]: r for r in charts.get_chart(db, "songs", "week", now=now)}
+    got = {t: (r["rank"], r["movement"], r["delta"], r["peak"], r["weeks"]) for t, r in rows.items()}
+    assert got == {
+        "B": (1, "up", 1, 1, 2),
+        "A": (2, "down", 1, 1, 3),
+        "D": (3, "new", 0, 3, 1),
+        "E": (4, "back", 0, 2, 2),
+        "C": (5, "down", 2, 3, 2),
+    }, got
+    marks = {t: charts.movement_mark(r) for t, r in rows.items()}
+    assert marks == {"B": "▲1", "A": "▼1", "D": "🆕", "E": "🔁", "C": "▼2"}, marks
+
+    artists = {r["artist"]: r for r in charts.get_chart(db, "artists", "week", now=now)}
+    assert artists["Y"]["rank"] == 1 and artists["Y"]["movement"] == "up"
+
+    # The 24h chart compares with the day before; all-time has no movement.
+    assert all(r["weeks"] is None for r in charts.get_chart(db, "songs", "day", now=now))
+    assert all(r["movement"] is None for r in charts.get_chart(db, "songs", "all", now=now))
+
+
+def check_top_toggles_and_artist_rows():
+    db = bot_main.user_manager.database
+    seed_chart(db)
+    context = _context()
+    message, edits = _press("top:artists:week", context)
+    assert edits, "the toggle edits the chart in place"
+    assert context.user_data["top_artist_cache"], "artist rows are remembered"
+    first = context.user_data["top_artist_cache"]["1"]
+    opened = {}
+
+    async def fake_open(message, name, ctx, user_id):
+        opened["name"] = name
+
+    real = bot_main._open_artist_by_name
+    bot_main._open_artist_by_name = fake_open
+    try:
+        _press("topart:1", context)
+    finally:
+        bot_main._open_artist_by_name = real
+    assert opened["name"] == first
+
+    _press("top:songs:all", context)
+    assert context.user_data["top_cache"], "song rows keep their download buttons"
+
+
+def _init_playlists():
+    import user_playlists
+    user_playlists.init(
+        user_manager=bot_main.user_manager,
+        download_tracks=bot_main._download_playlist_items,
+        back_row=bot_main._back_row,
+    )
+
+
+def _playlist_press(data, context, uid=USER):
+    _init_playlists()
+    message, edits = _press(data, context, uid)
+    texts = [r.text for r in message.replies] + edits
+    return message, texts
+
+
+def check_playlist_crud_and_order():
+    import user_playlists
+    from recommendations import remember_track_ref
+    db = bot_main.user_manager.database
+    uid = "4001"
+    db.touch_user(uid)
+    context = _context()
+
+    # New playlist from a track card: name prompt, then the track lands in it.
+    token = remember_track_ref("Song A", "Artist A", album="Album A")
+    _playlist_press(f"upl:add:{token}", context, uid)
+    _playlist_press(f"upl:new:{token}", context, uid)
+    pending = bot_main.peek_await_input(context)
+    assert pending and pending["kind"] == user_playlists.INPUT_NAME
+    message = FakeMessage(text="  Road   trip ")
+    update = SimpleNamespace(
+        message=message, effective_message=message, effective_user=_user(uid),
+        effective_chat=SimpleNamespace(id=int(uid)),
+    )
+    assert asyncio.run(bot_main.consume_await_input(update, context))
+    [pl] = db.list_playlists(uid)
+    assert pl["name"] == "Road trip" and pl["track_count"] == 1
+    pid = pl["id"]
+
+    for title in ("Song B", "Song C"):
+        t = remember_track_ref(title, "Artist B")
+        _playlist_press(f"upl:put:{pid}:{t}", context, uid)
+    _, texts = _playlist_press(f"upl:put:{pid}:{remember_track_ref('Song B', 'Artist B')}", context, uid)
+    assert bot_main.msg.t("upl_track_exists", name="Road trip") in texts, texts
+    assert [i["title"] for i in db.list_playlist_items(pid)] == ["Song A", "Song B", "Song C"]
+
+    items = db.list_playlist_items(pid)
+    _playlist_press(f"upl:up:{items[2]['id']}:0", context, uid)   # C above B
+    _playlist_press(f"upl:dn:{items[0]['id']}:0", context, uid)   # A below C
+    assert [i["title"] for i in db.list_playlist_items(pid)] == ["Song C", "Song A", "Song B"]
+    _playlist_press(f"upl:rm:{items[1]['id']}:0", context, uid)
+    assert [i["title"] for i in db.list_playlist_items(pid)] == ["Song C", "Song A"]
+
+    # Someone else can't change or even see a private playlist.
+    _playlist_press(f"upl:delok:{pid}", context, "4002")
+    _playlist_press(f"upl:rm:{items[0]['id']}:0", context, "4002")
+    _, texts = _playlist_press(f"upl:v:{pid}", context, "4002")
+    assert db.get_playlist(pid) and len(db.list_playlist_items(pid)) == 2
+    assert bot_main.msg.t("upl_not_found") in texts, texts
+
+    # Delete asks first, then removes tracks too.
+    _playlist_press(f"upl:del:{pid}", context, uid)
+    assert db.get_playlist(pid)
+    _playlist_press(f"upl:delok:{pid}", context, uid)
+    assert db.get_playlist(pid) is None and db.list_playlist_items(pid) == []
+
+
+def check_playlist_limits():
+    import user_playlists
+    db = bot_main.user_manager.database
+    uid = "4010"
+    db.touch_user(uid)
+    _init_playlists()
+    for i in range(user_playlists.FREE_MAX_PLAYLISTS):
+        playlist, err = user_playlists._create(uid, f"P{i}")
+        assert playlist and not err
+    playlist, err = user_playlists._create(uid, "one too many")
+    assert playlist is None and err == "upl_limit_playlists"
+    pid = db.list_playlists(uid)[0]["id"]
+    for i in range(user_playlists.FREE_MAX_TRACKS):
+        assert db.add_playlist_item(pid, f"T{i}", "A", None, f"k{i}", user_playlists.FREE_MAX_TRACKS) == "added"
+    assert db.add_playlist_item(pid, "x", "A", None, "kx", user_playlists.FREE_MAX_TRACKS) == "full"
+
+
+def check_playlist_share_link_and_follow():
+    import user_playlists
+    db = bot_main.user_manager.database
+    owner, friend = "4020", "4021"
+    db.touch_user(owner)
+    db.touch_user(friend)
+    _init_playlists()
+    playlist, _ = user_playlists._create(owner, "Shared")
+    db.add_playlist_item(playlist["id"], "Song", "Artist", None, "k1", 10)
+    context = _context()
+    message, _ = _playlist_press(f"upl:sh:{playlist['id']}", context, owner)
+    link = message.replies[-1].text.split()[-1]
+    assert link.startswith("https://t.me/HiitCheckBot?start=pl_")
+    assert db.get_playlist(playlist["id"])["is_public"] == 1, "sharing makes it public"
+
+    payload = link.split("start=", 1)[1]
+    assert user_playlists.parse_start_payload([payload]) == playlist["share_token"]
+    assert user_playlists.parse_start_payload(["pl_../x"]) is None
+    message = FakeMessage(text="/start")
+    update = SimpleNamespace(
+        message=message, effective_message=message, effective_user=_user(friend),
+        effective_chat=SimpleNamespace(id=int(friend)),
+    )
+    context = _context()
+    context.args = [payload]
+
+    async def no_sync(*a, **k):
+        return None
+
+    real = bot_main._sync_commands_lang
+    bot_main._sync_commands_lang = no_sync
+    try:
+        asyncio.run(bot_main.start(update, context))
+    finally:
+        bot_main._sync_commands_lang = real
+    assert "Shared" in message.replies[0].text
+    follow = [b for row in message.replies[0].keyboard.inline_keyboard for b in row
+              if b.callback_data.startswith("upl:fo:")]
+    assert follow, "a visitor gets a Follow button"
+    _playlist_press(follow[0].callback_data, context, friend)
+    assert [p["id"] for p in db.list_followed_playlists(friend)] == [playlist["id"]]
+
+    # Making it private hides it from followers and from the link.
+    _playlist_press(f"upl:priv:{playlist['id']}", context, owner)
+    assert db.list_followed_playlists(friend) == []
+    _, texts = _playlist_press(f"upl:v:{playlist['id']}", context, friend)
+    assert bot_main.msg.t("upl_not_found") in texts, texts
+
+
+def check_playlist_download_all_uses_collection_flow():
+    import user_playlists
+    db = bot_main.user_manager.database
+    uid = "4030"
+    db.touch_user(uid)
+    _init_playlists()
+    playlist, _ = user_playlists._create(uid, "DL")
+    db.add_playlist_item(playlist["id"], "One", "Band", "LP", "k1", 10)
+    db.add_playlist_item(playlist["id"], "Two", "Band", None, "k2", 10)
+    seen = {}
+
+    async def fake_process(update, context, tracks, name, *a, **k):
+        seen["name"] = name
+        seen["tracks"] = [(t.title, t.artist, t.album) for t in tracks]
+
+    real = bot_main.process_playlist
+    bot_main.process_playlist = fake_process
+    try:
+        _playlist_press(f"upl:dl:{playlist['id']}", _context(), uid)
+    finally:
+        bot_main.process_playlist = real
+    assert seen == {"name": "DL", "tracks": [("One", "Band", "LP"), ("Two", "Band", None)]}
+
+
+def check_track_card_has_add_to_playlist():
+    from recommendations import recommendation_keyboard
+    kb = recommendation_keyboard("Artist", "Song")
+    assert any(b.callback_data.startswith("upl:add:") for b in buttons(kb))
+
+
+def check_muted_artist_gets_no_release_alert():
+    import release_checker
+    db = fresh_db()
+    for uid in ("6001", "6002"):
+        db.touch_user(uid)
+        db.follow_artist(uid, "Loud Band", "777")
+    db.set_artist_alerts_muted("6002", "777", True)
+    assert [u for u, _ in db.get_followers("777")] == ["6001"]
+    db.mark_release_notified("777", "old-1", "Old", "2020-01-01")  # baseline exists
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+
+    async def fake_albums(artist_id, limit=5):
+        return [{"id": 42, "title": "Brand New", "release_date": today,
+                 "artist": {"name": "Loud Band"}}]
+
+    real = release_checker.catalog.fetch_artist_latest_albums
+    release_checker.catalog.fetch_artist_latest_albums = fake_albums
+    real_sleep = release_checker._BATCH_SLEEP
+    release_checker._BATCH_SLEEP = 0
+    bot = FakeBot()
+    try:
+        asyncio.run(release_checker.check_new_releases(bot, db))
+    finally:
+        release_checker.catalog.fetch_artist_latest_albums = real
+        release_checker._BATCH_SLEEP = real_sleep
+    assert [m.chat_id for m in bot.sent] == [6001], "muted followers get no alert"
+    mute = [b.callback_data for b in buttons(bot.sent[0].keyboard)
+            if b.callback_data.startswith("fmute:")]
+    assert mute == ["fmute:777"], "every alert offers a mute button"
+    assert db.is_following("6002", "777"), "muting keeps the follow"
+
+
+def check_mute_toggles_from_following_and_alert():
+    db = bot_main.user_manager.database
+    uid = "6010"
+    db.touch_user(uid)
+    db.follow_artist(uid, "Quiet Band", "888")
+    context = _context()
+
+    # From /following: toggles in place, bell icon flips.
+    text, markup = bot_main._following_view(uid)
+    assert "fmute:888:list" in [b.callback_data for b in buttons(markup)]
+    _, edits = _press("fmute:888:list", context, uid)
+    assert edits and "Quiet Band 🔕" in edits[0]
+    assert db.get_followers("888") == []
+    _press("funmute:888:list", context, uid)
+    assert [u for u, _ in db.get_followers("888")] == [uid]
+
+    # From an alert: replies with a confirmation.
+    message, _ = _press("fmute:888", context, uid)
+    assert message.replies and db.get_followers("888") == []
+
+    # Not following that artist: nothing changes.
+    message, _ = _press("fmute:999", context, uid)
+    assert message.replies[0].text == bot_main.msg.not_following()
+
+
 def check_new_commands_and_handlers_are_listed():
     import bot_commands
     public = dict(bot_commands.PUBLIC_COMMANDS)
     admin = dict(bot_commands.ADMIN_COMMANDS)
-    for name in ("mix", "gift", "terms", "paysupport", "new"):
+    for name in ("mix", "gift", "terms", "paysupport", "playlists", "new"):
         assert name in public and name not in admin
     for name in ("refund", "payments"):
         assert name in admin and name not in public

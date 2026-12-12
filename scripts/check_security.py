@@ -324,6 +324,56 @@ def check_history_ownership():
     assert db.get_history_by_id(row_id, "2") is None
 
 
+def check_playlist_api_ownership():
+    from fastapi.testclient import TestClient
+
+    from api import auth
+    from api.main import app
+
+    client = TestClient(app, raise_server_exceptions=False)
+    owner = {"Authorization": f"Bearer {auth.issue_token({'id': 501})}"}
+    other = {"Authorization": f"Bearer {auth.issue_token({'id': 502})}"}
+
+    created = client.post("/playlists", json={"name": "  Mine  "}, headers=owner)
+    assert created.status_code == 200, created.text
+    pid = created.json()["id"]
+    assert created.json()["name"] == "Mine"
+    assert client.post("/playlists", json={"name": ""}, headers=owner).status_code == 422
+    for title in ("One", "Two"):
+        r = client.post(f"/playlists/{pid}/items", json={"title": title, "artist": "A"}, headers=owner)
+        assert r.status_code == 200 and r.json()["status"] == "added"
+    items = client.get(f"/playlists/{pid}", headers=owner).json()["items"]
+    assert [i["title"] for i in items] == ["One", "Two"]
+
+    # Private: invisible to others, and nothing of it can be changed by them.
+    assert client.get(f"/playlists/{pid}", headers=other).status_code == 404
+    assert client.patch(f"/playlists/{pid}", json={"name": "x"}, headers=other).status_code == 404
+    assert client.delete(f"/playlists/{pid}", headers=other).status_code == 404
+    assert client.post(f"/playlists/{pid}/items", json={"title": "x"}, headers=other).status_code == 404
+    assert client.delete(f"/playlists/{pid}/items/{items[0]['id']}", headers=other).status_code == 404
+    assert client.post(f"/playlists/{pid}/follow", headers=other).status_code == 404
+
+    # Public: others can view and follow, still not change.
+    assert client.patch(f"/playlists/{pid}", json={"is_public": True}, headers=owner).status_code == 200
+    seen = client.get(f"/playlists/{pid}", headers=other).json()
+    assert seen["is_owner"] is False and len(seen["items"]) == 2
+    assert client.patch(f"/playlists/{pid}", json={"name": "x"}, headers=other).status_code == 404
+    assert client.post(f"/playlists/{pid}/follow", headers=other).status_code == 200
+    assert [p["id"] for p in client.get("/playlists", headers=other).json()["followed"]] == [pid]
+    assert client.post(f"/playlists/{pid}/follow", headers=owner).status_code == 400
+
+    # An item id from a different playlist is rejected.
+    mine2 = client.post("/playlists", json={"name": "Second"}, headers=owner).json()["id"]
+    r = client.post(f"/playlists/{mine2}/items/{items[0]['id']}/move", json={"direction": "up"}, headers=owner)
+    assert r.status_code == 404
+    r = client.post(f"/playlists/{pid}/items/{items[1]['id']}/move", json={"direction": "up"}, headers=owner)
+    assert r.status_code == 200 and r.json()["moved"]
+    assert client.post(f"/playlists/{pid}/items/{items[1]['id']}/move", json={"direction": "sideways"}, headers=owner).status_code == 422
+
+    assert client.delete(f"/playlists/{pid}", headers=owner).status_code == 200
+    assert client.get(f"/playlists/{pid}", headers=other).status_code == 404
+
+
 def check_env_parser():
     script = (ROOT / "scripts" / "hiit-radio-stack.sh").read_text()
     function = re.search(r"^load_env_file\(\) \{.*?^\}$", script, re.S | re.M).group(0)
@@ -425,6 +475,7 @@ def main():
     check_jwt_secret_required()
     check_api()
     check_history_ownership()
+    check_playlist_api_ownership()
     check_env_parser()
     print("security checks OK")
 

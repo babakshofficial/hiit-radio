@@ -9,6 +9,7 @@ from io import BytesIO
 import jobs
 import entitlements
 import payments
+import social_proof
 from cache_manager import content_key
 from messages import (
     playlist_cancelled,
@@ -239,6 +240,9 @@ async def _process_playlist_body(
             send_kwargs = dict(
                 title=track.title,
                 performer=track.artist,
+                caption=social_proof.track_caption(
+                    user_manager.database, track.title, track.artist,
+                ),
                 reply_markup=kb,
                 connect_timeout=TG_CONNECT_TIMEOUT,
                 read_timeout=TG_READ_TIMEOUT,
