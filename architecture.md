@@ -23,6 +23,7 @@ Set `MENU_BUTTON_MODE=commands` (default) or `webapp` with HTTPS `WEBAPP_URL`.
 - **Users:** language, commands_lang, quota, subscriptions, favorites, follows.
 - **Cache:** file paths + optional `telegram_file_id`.
 - **Community:** `user_music_submissions` → approved tracks in catalog search.
+- **Playlists:** `playlists` (owner, name, public flag, share token) → `playlist_items` (ordered by `position`, unique per track `content_key`) and `playlist_follows`. Bot UI in `user_playlists.py` (`upl:*` callbacks); "Download all" reuses `playlist_handler.process_playlist`, so per-track quota applies.
 - **Release alerts:** `release_checker` notifies `followed_artists` rows with `alerts_muted = 0` (`Database.get_followers`); muted artists stay followed. Toggled by `fmute:` / `funmute:` callbacks.
 - **Changelog:** pending file + `changelog_entries` for skipped broadcasts.
 
