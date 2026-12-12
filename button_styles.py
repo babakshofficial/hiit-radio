@@ -46,6 +46,8 @@ RULES = [
     ("artistpick:album:*", None),
     ("artistpick:track:*", None),
     ("lang:*", None),
+    ("fmute:*", None),
+    ("funmute:*", None),
     ("qual:*", None),
     # Positive / confirm / money -> green
     ("pay:*", SUCCESS),
