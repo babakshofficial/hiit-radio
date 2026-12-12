@@ -24,6 +24,8 @@ Set `MENU_BUTTON_MODE=commands` (default) or `webapp` with HTTPS `WEBAPP_URL`.
 - **Cache:** file paths + optional `telegram_file_id`.
 - **Community:** `user_music_submissions` → approved tracks in catalog search.
 - **Charts:** `charts.py` ranks `download_history` in non-overlapping rolling windows (24h or 7 days) stepping back from now: window 1 gives `previous_rank`, up to 12 weekly windows give peak and weeks on chart. No snapshots or jobs; results are cached 10 minutes in memory. Served by `/top` in the bot and `GET /top?kind=songs|artists` in the API.
+- **Playlists:** `playlists` (owner, name, public flag, share token) → `playlist_items` (ordered by `position`, unique per track `content_key`) and `playlist_follows`. Bot UI in `user_playlists.py` (`upl:*` callbacks); "Download all" reuses `playlist_handler.process_playlist`, so per-track quota applies. API: `/playlists` CRUD, `/playlists/{id}/items` (add, remove, move), `/playlists/{id}/follow`; owner-only changes, private playlists 404 for others.
+- **Release alerts:** `release_checker` notifies `followed_artists` rows with `alerts_muted = 0` (`Database.get_followers`); muted artists stay followed. Toggled by `fmute:` / `funmute:` callbacks.
 - **Changelog:** pending file + `changelog_entries` for skipped broadcasts.
 
 ## Localization

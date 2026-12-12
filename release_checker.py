@@ -136,6 +136,10 @@ async def check_new_releases(bot, db):
                     callback_data=f"newrel:{link[:50]}",
                 )],
                 [InlineKeyboardButton(
+                    msg.t("btn_mute_artist_alerts"),
+                    callback_data=f"fmute:{artist_id}",
+                )],
+                [InlineKeyboardButton(
                     msg.t("menu_back"),
                     callback_data="menu:back",
                 )],

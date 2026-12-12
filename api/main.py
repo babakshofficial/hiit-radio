@@ -332,6 +332,186 @@ async def remove_liked(content_key: str, user=Depends(get_current_user)):
     return {"ok": True}
 
 
+# --- Playlists ---
+
+
+class PlaylistBody(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+
+
+class PlaylistPatch(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    is_public: Optional[bool] = None
+
+
+class PlaylistItemBody(BaseModel):
+    title: str = Field(min_length=1, max_length=500)
+    artist: Optional[str] = Field(default=None, max_length=500)
+    album: Optional[str] = Field(default=None, max_length=500)
+
+
+class MoveBody(BaseModel):
+    direction: Literal["up", "down"]
+
+
+def _playlists():
+    import user_playlists
+
+    if "user_manager" not in user_playlists._DEPS:
+        user_playlists.init(user_manager=get_user_manager())
+    return user_playlists
+
+
+def _playlist_out(row: dict) -> dict:
+    out = {k: row.get(k) for k in (
+        "id", "name", "track_count", "follower_count", "created_at", "updated_at",
+    )}
+    out["is_public"] = bool(row.get("is_public"))
+    out["share_link"] = (
+        _playlists().share_link(config.BOT_USERNAME, row)
+        if row.get("is_public") and config.BOT_USERNAME else None
+    )
+    return out
+
+
+def _visible_playlist(playlist_id: int, user: dict) -> dict:
+    row = get_db().get_playlist(playlist_id)
+    if not row or not (str(row["owner_id"]) == str(user["id"]) or row["is_public"]):
+        raise HTTPException(404, "Playlist not found")
+    return row
+
+
+def _own_playlist(playlist_id: int, user: dict) -> dict:
+    row = _visible_playlist(playlist_id, user)
+    if str(row["owner_id"]) != str(user["id"]):
+        raise HTTPException(404, "Playlist not found")
+    return row
+
+
+@app.get("/playlists")
+async def list_playlists(user=Depends(get_current_user)):
+    _touch(user)
+    db = get_db()
+    max_lists, max_tracks = _playlists().limits(user["id"])
+    return {
+        "own": [_playlist_out(p) for p in db.list_playlists(user["id"])],
+        "followed": [_playlist_out(p) for p in db.list_followed_playlists(user["id"])],
+        "limits": {"playlists": max_lists, "tracks": max_tracks},
+    }
+
+
+@app.post("/playlists")
+async def create_playlist(body: PlaylistBody, user=Depends(get_current_user)):
+    _touch(user)
+    playlist, err = _playlists()._create(user["id"], body.name)
+    if err == "upl_limit_playlists":
+        raise HTTPException(409, "Playlist limit reached")
+    if err:
+        raise HTTPException(422, "Invalid name")
+    return _playlist_out(playlist)
+
+
+@app.get("/playlists/{playlist_id}")
+async def get_playlist(playlist_id: int, user=Depends(get_current_user)):
+    _touch(user)
+    db = get_db()
+    row = _visible_playlist(playlist_id, user)
+    out = _playlist_out(row)
+    out["is_owner"] = str(row["owner_id"]) == str(user["id"])
+    out["following"] = (
+        not out["is_owner"] and db.is_following_playlist(user["id"], playlist_id)
+    )
+    out["items"] = [
+        {k: i.get(k) for k in ("id", "title", "artist", "album", "content_key", "position")}
+        for i in db.list_playlist_items(playlist_id)
+    ]
+    return out
+
+
+@app.patch("/playlists/{playlist_id}")
+async def update_playlist(playlist_id: int, body: PlaylistPatch, user=Depends(get_current_user)):
+    _touch(user)
+    db = get_db()
+    _own_playlist(playlist_id, user)
+    if body.name is not None:
+        name = _playlists()._clean_name(body.name)
+        if not name:
+            raise HTTPException(422, "Invalid name")
+        db.rename_playlist(playlist_id, name)
+    if body.is_public is not None:
+        db.set_playlist_public(playlist_id, body.is_public)
+    return _playlist_out(db.get_playlist(playlist_id))
+
+
+@app.delete("/playlists/{playlist_id}")
+async def delete_playlist(playlist_id: int, user=Depends(get_current_user)):
+    _touch(user)
+    _own_playlist(playlist_id, user)
+    get_db().delete_playlist(playlist_id)
+    return {"ok": True}
+
+
+@app.post("/playlists/{playlist_id}/items")
+async def add_playlist_item(
+    playlist_id: int, body: PlaylistItemBody, user=Depends(get_current_user),
+):
+    from cache_manager import content_key
+
+    _touch(user)
+    _own_playlist(playlist_id, user)
+    _, max_tracks = _playlists().limits(user["id"])
+    status = get_db().add_playlist_item(
+        playlist_id, body.title.strip(), body.artist, body.album,
+        content_key(body.title, body.artist or "", ""), max_tracks,
+    )
+    if status == "full":
+        raise HTTPException(409, "Playlist is full")
+    return {"ok": True, "status": status}
+
+
+def _own_item(playlist_id: int, item_id: int, user: dict) -> dict:
+    _own_playlist(playlist_id, user)
+    item = get_db().get_playlist_item(item_id)
+    if not item or int(item["playlist_id"]) != int(playlist_id):
+        raise HTTPException(404, "Track not found")
+    return item
+
+
+@app.delete("/playlists/{playlist_id}/items/{item_id}")
+async def remove_playlist_item(playlist_id: int, item_id: int, user=Depends(get_current_user)):
+    _touch(user)
+    _own_item(playlist_id, item_id, user)
+    get_db().remove_playlist_item(item_id)
+    return {"ok": True}
+
+
+@app.post("/playlists/{playlist_id}/items/{item_id}/move")
+async def move_playlist_item(
+    playlist_id: int, item_id: int, body: MoveBody, user=Depends(get_current_user),
+):
+    _touch(user)
+    _own_item(playlist_id, item_id, user)
+    moved = get_db().move_playlist_item(item_id, -1 if body.direction == "up" else 1)
+    return {"ok": True, "moved": moved}
+
+
+@app.post("/playlists/{playlist_id}/follow")
+async def follow_playlist(playlist_id: int, user=Depends(get_current_user)):
+    _touch(user)
+    row = _visible_playlist(playlist_id, user)
+    if str(row["owner_id"]) == str(user["id"]):
+        raise HTTPException(400, "You own this playlist")
+    get_db().follow_playlist(user["id"], playlist_id)
+    return {"ok": True}
+
+
+@app.delete("/playlists/{playlist_id}/follow")
+async def unfollow_playlist(playlist_id: int, user=Depends(get_current_user)):
+    _touch(user)
+    get_db().unfollow_playlist(user["id"], playlist_id)
+    return {"ok": True}
+
+
 @app.get("/top")
 async def top(
     period: str = "week",

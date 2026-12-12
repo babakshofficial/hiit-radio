@@ -103,6 +103,7 @@ import support_chat
 import admin_wizard
 import changelog
 import charts
+import user_playlists
 import user_submissions
 import bot_commands
 
@@ -625,6 +626,9 @@ async def consume_await_input(update: Update, context: ContextTypes.DEFAULT_TYPE
     if user_submissions.is_wizard(pending):
         await user_submissions.on_text(update, context, pending)
         return True
+    if user_playlists.is_input(pending):
+        await user_playlists.on_text(update, context, pending)
+        return True
     lang_edit = None
     if kind == "changelog_lang_edit":
         data = pending.get("data") or {}
@@ -681,6 +685,11 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 text, reply_markup=_start_menu_keyboard(user.id),
             )
         return
+    share_token = user_playlists.parse_start_payload(args)
+    if user and share_token:
+        if await ensure_access(update, context):
+            await user_playlists.open_shared(update.message, user.id, share_token)
+        return
     if args and str(args[0]).lower().startswith("premium"):
         if await ensure_access(update, context):
             snap = entitlements.status_snapshot(
@@ -720,6 +729,9 @@ def _start_menu_keyboard(user_id=None):
             [
                 InlineKeyboardButton(msg.t("menu_history"), callback_data="menu:history"),
                 InlineKeyboardButton(msg.t("menu_liked"), callback_data="menu:liked"),
+            ],
+            [
+                InlineKeyboardButton(msg.t("menu_playlists"), callback_data="menu:playlists"),
             ],
             [
                 InlineKeyboardButton(msg.t("menu_top"), callback_data="menu:top"),
@@ -1475,6 +1487,32 @@ async def history_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
+async def playlists_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await ensure_access(update, context):
+        return
+    await _touch_user(update)
+    await user_playlists.show_list(update.effective_message, update.effective_user.id)
+
+
+async def _download_playlist_items(update, context, items, name):
+    """Download every track of a user playlist, like an album."""
+    message = update.effective_message
+    if await _reject_if_busy(message, context):
+        return
+    tracks = []
+    for row in items:
+        meta = TrackMetadata()
+        meta.title = row["title"]
+        meta.artist = row.get("artist") or ""
+        meta.album = row.get("album")
+        meta.id = str(abs(hash(f"{meta.title}{meta.artist}upl")))
+        meta.type = "song"
+        tracks.append(meta)
+    await process_playlist(
+        update, context, tracks, name, orchestrator, user_manager, admin_logger,
+    )
+
+
 async def liked_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await ensure_access(update, context):
         return
@@ -2184,30 +2222,44 @@ async def following_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await _show_following_list(update.message, update.effective_user.id, context)
 
 
-async def _show_following_list(message, user_id, context, reply_markup_extra=None):
+def _following_view(user_id):
+    """Text and keyboard for /following, or (None, None) when following nobody."""
     rows = user_manager.list_followed_artists(user_id)
     if not rows:
-        await message.reply_text(msg.not_following(), reply_markup=_back_button())
-        return
+        return None, None
     lines = [msg.following_header()]
     buttons = []
     for r in rows:
-        lines.append(f"• {r['artist_name']}")
+        muted = bool(r.get("alerts_muted"))
+        lines.append(f"• {r['artist_name']}{' 🔕' if muted else ''}")
         safe_name = (r["artist_name"] or "")[:20]
+        artist_id = r["deezer_artist_id"]
         buttons.append([
             InlineKeyboardButton(
                 msg.btn_unfollow(safe_name),
-                callback_data=f"unfollow:{r['deezer_artist_id']}",
+                callback_data=f"unfollow:{artist_id}",
             ),
             InlineKeyboardButton(
                 f"🎙 {safe_name}",
-                callback_data=f"artistpick:profile:follow:{r['deezer_artist_id']}",
+                callback_data=f"artistpick:profile:follow:{artist_id}",
+            ),
+            InlineKeyboardButton(
+                "🔕" if muted else "🔔",
+                callback_data=f"{'funmute' if muted else 'fmute'}:{artist_id}:list",
             ),
         ])
+    lines.append("")
+    lines.append(msg.t("following_alerts_legend"))
     _append_back(buttons)
-    await message.reply_text(
-        "\n".join(lines), reply_markup=InlineKeyboardMarkup(buttons),
-    )
+    return "\n".join(lines), InlineKeyboardMarkup(buttons)
+
+
+async def _show_following_list(message, user_id, context, reply_markup_extra=None):
+    text, markup = _following_view(user_id)
+    if text is None:
+        await message.reply_text(msg.not_following(), reply_markup=_back_button())
+        return
+    await message.reply_text(text, reply_markup=markup)
 
 
 def _store_audio_file_id(metadata, platform, msg):
@@ -2420,6 +2472,10 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await user_submissions.on_callback(update, context)
         return
 
+    if data.startswith(f"{user_playlists.PREFIX}:"):
+        await user_playlists.on_callback(update, context)
+        return
+
     if data.startswith("changelog:"):
         await changelog.handle_callback(update, context)
         return
@@ -2476,6 +2532,8 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await context.bot.send_message(
                 chat_id, msg.t("prompt_support"), reply_markup=_back_button(),
             )
+        elif action == "playlists":
+            await user_playlists.show_list(_ChatReply(context.bot, chat_id), user.id)
         elif action == "mix":
             text, keyboard = _mix_status(user.id)
             await context.bot.send_message(chat_id, text, reply_markup=keyboard)
@@ -3125,6 +3183,30 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await query.message.reply_text(
                 msg.already_following(artist_name), reply_markup=_back_button(),
             )
+        return
+
+    if data.startswith("fmute:") or data.startswith("funmute:"):
+        action, artist_id, *where = data.split(":")
+        user_id = update.effective_user.id
+        muted = action == "fmute"
+        name = next(
+            (r["artist_name"] for r in user_manager.list_followed_artists(user_id)
+             if r["deezer_artist_id"] == artist_id),
+            None,
+        )
+        if name is None or not user_manager.database.set_artist_alerts_muted(user_id, artist_id, muted):
+            await query.message.reply_text(msg.not_following(), reply_markup=_back_button())
+            return
+        if where and where[0] == "list":
+            text, markup = _following_view(user_id)
+            try:
+                await query.edit_message_text(text, reply_markup=markup)
+                return
+            except Exception:
+                pass
+        await query.message.reply_text(msg.t(
+            "artist_alerts_muted" if muted else "artist_alerts_unmuted", name=name,
+        ))
         return
 
     if data.startswith("unfollow:"):
@@ -4909,6 +4991,11 @@ def main():
         ),
         admin_id=ADMIN_ID,
     )
+    user_playlists.init(
+        user_manager=user_manager,
+        download_tracks=_download_playlist_items,
+        back_row=_back_row,
+    )
     user_submissions.init(
         user_manager=user_manager,
         downloader=downloader,
@@ -4944,6 +5031,7 @@ def main():
     application.add_handler(CommandHandler("export", export_command))
     application.add_handler(CommandHandler("history", history_command))
     application.add_handler(CommandHandler("liked", liked_command))
+    application.add_handler(CommandHandler("playlists", playlists_command))
     application.add_handler(CommandHandler("top", top_command))
     application.add_handler(CommandHandler("discover", discover_command))
     application.add_handler(CommandHandler("search", search_command))
