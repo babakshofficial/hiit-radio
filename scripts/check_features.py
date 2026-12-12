@@ -944,6 +944,63 @@ def check_track_card_has_add_to_playlist():
     assert any(b.callback_data.startswith("upl:add:") for b in buttons(kb))
 
 
+def check_muted_artist_gets_no_release_alert():
+    import release_checker
+    db = fresh_db()
+    for uid in ("6001", "6002"):
+        db.touch_user(uid)
+        db.follow_artist(uid, "Loud Band", "777")
+    db.set_artist_alerts_muted("6002", "777", True)
+    assert [u for u, _ in db.get_followers("777")] == ["6001"]
+    db.mark_release_notified("777", "old-1", "Old", "2020-01-01")  # baseline exists
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+
+    async def fake_albums(artist_id, limit=5):
+        return [{"id": 42, "title": "Brand New", "release_date": today,
+                 "artist": {"name": "Loud Band"}}]
+
+    real = release_checker.catalog.fetch_artist_latest_albums
+    release_checker.catalog.fetch_artist_latest_albums = fake_albums
+    real_sleep = release_checker._BATCH_SLEEP
+    release_checker._BATCH_SLEEP = 0
+    bot = FakeBot()
+    try:
+        asyncio.run(release_checker.check_new_releases(bot, db))
+    finally:
+        release_checker.catalog.fetch_artist_latest_albums = real
+        release_checker._BATCH_SLEEP = real_sleep
+    assert [m.chat_id for m in bot.sent] == [6001], "muted followers get no alert"
+    mute = [b.callback_data for b in buttons(bot.sent[0].keyboard)
+            if b.callback_data.startswith("fmute:")]
+    assert mute == ["fmute:777"], "every alert offers a mute button"
+    assert db.is_following("6002", "777"), "muting keeps the follow"
+
+
+def check_mute_toggles_from_following_and_alert():
+    db = bot_main.user_manager.database
+    uid = "6010"
+    db.touch_user(uid)
+    db.follow_artist(uid, "Quiet Band", "888")
+    context = _context()
+
+    # From /following: toggles in place, bell icon flips.
+    text, markup = bot_main._following_view(uid)
+    assert "fmute:888:list" in [b.callback_data for b in buttons(markup)]
+    _, edits = _press("fmute:888:list", context, uid)
+    assert edits and "Quiet Band 🔕" in edits[0]
+    assert db.get_followers("888") == []
+    _press("funmute:888:list", context, uid)
+    assert [u for u, _ in db.get_followers("888")] == [uid]
+
+    # From an alert: replies with a confirmation.
+    message, _ = _press("fmute:888", context, uid)
+    assert message.replies and db.get_followers("888") == []
+
+    # Not following that artist: nothing changes.
+    message, _ = _press("fmute:999", context, uid)
+    assert message.replies[0].text == bot_main.msg.not_following()
+
+
 def check_new_commands_and_handlers_are_listed():
     import bot_commands
     public = dict(bot_commands.PUBLIC_COMMANDS)

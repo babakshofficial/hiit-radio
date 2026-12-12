@@ -434,6 +434,7 @@ class Database:
                 "ALTER TABLE payments ADD COLUMN grant_ref INTEGER",
                 "ALTER TABLE payments ADD COLUMN grant_days INTEGER",
                 "ALTER TABLE payments ADD COLUMN refunded_at REAL",
+                "ALTER TABLE followed_artists ADD COLUMN alerts_muted INTEGER DEFAULT 0",
             ):
                 try:
                     conn.execute(statement)
@@ -2325,11 +2326,22 @@ class Database:
             ).fetchall()
             return [r["deezer_artist_id"] for r in rows]
 
+    def set_artist_alerts_muted(self, user_id, deezer_artist_id, muted):
+        """Mute or unmute new-release alerts for one followed artist."""
+        with self._conn() as conn:
+            cur = conn.execute(
+                """UPDATE followed_artists SET alerts_muted=?
+                   WHERE user_id=? AND deezer_artist_id=?""",
+                (1 if muted else 0, str(user_id), str(deezer_artist_id)),
+            )
+            return cur.rowcount > 0
+
     def get_followers(self, deezer_artist_id):
+        """Followers who still want new-release alerts for this artist."""
         with self._conn() as conn:
             rows = conn.execute(
                 """SELECT user_id, created_at FROM followed_artists
-                   WHERE deezer_artist_id=?""",
+                   WHERE deezer_artist_id=? AND COALESCE(alerts_muted, 0)=0""",
                 (deezer_artist_id,),
             ).fetchall()
             return [(r["user_id"], r["created_at"]) for r in rows]
