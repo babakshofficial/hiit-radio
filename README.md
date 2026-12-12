@@ -24,6 +24,7 @@ The user interface is in **Persian (Farsi)**. Admin tooling and this documentati
 - Rate limiting — daily per-tier quotas (free 10, premium 100, unlimited)
 - Wrong version? — button under each track lists other versions; the first swap per track doesn't use quota
 - Song recognition — send a voice note, video note or video to identify the song
+- Follow artists — `/follow` for new-release alerts; `/following` lists them with a 🔔/🔕 toggle per artist, and every alert has a "Mute" button (muting keeps the follow)
 - Weekly mix — `/mix` opt-in message with personal picks and new releases from followed artists
 - Gift Premium — `/gift` buys a one-time link for a friend with Telegram Stars
 - Instant preview — if the full download takes more than a few seconds, a 30s voice note plays while you wait
