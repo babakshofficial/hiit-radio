@@ -12,6 +12,7 @@ import {
   Trophy,
   UserPlus,
   History,
+  ListMusic,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
@@ -30,6 +31,7 @@ const NAV = [
   { href: "/", label: "خانه", icon: Home },
   { href: "/history", label: "تاریخچه", icon: History },
   { href: "/liked", label: "علاقه‌مندی", icon: Heart },
+  { href: "/playlists", label: "پلی‌لیست‌ها", icon: ListMusic },
   { href: "/charts", label: "چارت", icon: Trophy },
   { href: "/discover", label: "کشف", icon: Compass },
   { href: "/premium", label: "پرمیوم", icon: Star },
